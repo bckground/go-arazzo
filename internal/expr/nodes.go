@@ -23,6 +23,11 @@ func parseJSONPath(s string, ver Version) (jsonPath, error) {
 		return jsonPath{}, err
 	}
 	if t.hasExpr() {
+		if blank, ok := t.blankedIfQuoted(); ok {
+			if _, err := compileJSONPath(blank); err != nil {
+				return jsonPath{}, err
+			}
+		}
 		return jsonPath{t: t}, nil
 	}
 	p, err := compileJSONPath(s)
@@ -38,6 +43,43 @@ func compileJSONPath(s string) (p *jsonpath.JSONPath, err error) {
 	return jsonpath.NewPath(s)
 }
 
+// scanQuote advances the string-literal state over text.
+func scanQuote(text string, quote byte, escaped bool) (byte, bool) {
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		switch {
+		case escaped:
+			escaped = false
+		case quote != 0 && c == '\\':
+			escaped = true
+		case quote != 0 && c == quote:
+			quote = 0
+		case quote == 0 && (c == '\'' || c == '"'):
+			quote = c
+		}
+	}
+	return quote, escaped
+}
+
+// blankedIfQuoted returns the text with placeholders removed, when every
+// placeholder sits inside a quoted string literal.
+func (t *template) blankedIfQuoted() (string, bool) {
+	var b strings.Builder
+	var quote byte
+	escaped := false
+	for _, p := range t.parts {
+		if p.ex != nil {
+			if quote == 0 {
+				return "", false
+			}
+			continue
+		}
+		quote, escaped = scanQuote(p.lit, quote, escaped)
+		b.WriteString(p.lit)
+	}
+	return b.String(), true
+}
+
 // evalJSONPath substitutes expressions; inside a quoted string literal the
 // substituted text has backslashes and the quote character escaped.
 func (t *template) evalJSONPath(sc *Scope) string {
@@ -46,19 +88,7 @@ func (t *template) evalJSONPath(sc *Scope) string {
 	escaped := false
 	for _, p := range t.parts {
 		if p.ex == nil {
-			for i := 0; i < len(p.lit); i++ {
-				c := p.lit[i]
-				switch {
-				case escaped:
-					escaped = false
-				case quote != 0 && c == '\\':
-					escaped = true
-				case quote != 0 && c == quote:
-					quote = 0
-				case quote == 0 && (c == '\'' || c == '"'):
-					quote = c
-				}
-			}
+			quote, escaped = scanQuote(p.lit, quote, escaped)
 			b.WriteString(p.lit)
 			continue
 		}

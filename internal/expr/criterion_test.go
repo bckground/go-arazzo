@@ -120,6 +120,48 @@ func TestSimpleCriterionSyntaxErrors(t *testing.T) {
 	}
 }
 
+func TestSimpleNestedUnrepresentable(t *testing.T) {
+	huge := num("1e1000001")
+	bodies := []struct {
+		name string
+		body any
+		want bool
+	}{
+		{"normal", map[string]any{"a": []any{num("1")}}, true},
+		{"object", map[string]any{"a": huge}, false},
+		{"array", []any{num("1"), huge}, false},
+		{"deep", map[string]any{"a": []any{map[string]any{"b": huge}}}, false},
+	}
+	for _, b := range bodies {
+		for _, op := range []string{"==", "!="} {
+			t.Run(b.name+"/"+op, func(t *testing.T) {
+				c, err := ParseCriterion(CriterionSpec{Condition: "$response.body " + op + " $request.body"}, V11)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sc := &Scope{Response: &Message{Body: b.body}, Request: &Message{Body: clone(b.body)}}
+				want := b.want
+				if op == "!=" {
+					want = false
+				}
+				if got := c.Eval(sc); got != want {
+					t.Errorf("got %v, want %v", got, want)
+				}
+			})
+		}
+	}
+}
+
+func TestJSONPathTemplateStaticSyntax(t *testing.T) {
+	_, err := ParseCriterion(CriterionSpec{Context: "$response.body", Condition: "$.items[?@.id == '{$inputs.id}'", Type: "jsonpath"}, V11)
+	if err == nil {
+		t.Error("want parse error")
+	}
+	if _, err := ParseCriterion(CriterionSpec{Context: "$response.body", Condition: "$.items[?@.id == {$inputs.id}]", Type: "jsonpath"}, V11); err != nil {
+		t.Errorf("placeholder outside literal: %v", err)
+	}
+}
+
 func TestCriterionContext(t *testing.T) {
 	tests := []struct {
 		name string

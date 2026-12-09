@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -321,16 +323,18 @@ func (c comparison) eval(sc *Scope) (any, error) {
 		return nil, err
 	}
 	a, b = coerce(a, b)
-	if x, ok := a.(json.Number); ok {
-		if y, ok := b.(json.Number); ok && (!parseable(x) || !parseable(y)) {
-			return nil, errors.New("number out of range")
-		}
-	}
 	switch c.op {
 	case "==":
-		return equal(a, b), nil
+		eq, err := equal(a, b)
+		return eq, err
 	case "!=":
-		return !equal(a, b), nil
+		eq, err := equal(a, b)
+		return !eq && err == nil, err
+	}
+	if x, ok := a.(json.Number); ok {
+		if y, ok := b.(json.Number); ok && (!parseable(x) || !parseable(y)) {
+			return nil, errNumberRange
+		}
 	}
 	var ord int
 	switch x := a.(type) {
@@ -377,6 +381,8 @@ func coerce(a, b any) (any, any) {
 	return a, b
 }
 
+var errNumberRange = errors.New("number out of range")
+
 // maxExponent bounds the cost of exact comparison.
 const maxExponent = 1000
 
@@ -401,42 +407,62 @@ func numCmp(a, b json.Number) int {
 	return x.Cmp(y)
 }
 
-func equal(a, b any) bool {
+// equal reports deep equality; an unrepresentable number anywhere is an error.
+func equal(a, b any) (bool, error) {
 	switch x := a.(type) {
 	case nil:
-		return b == nil
+		return b == nil, nil
 	case bool:
 		y, ok := b.(bool)
-		return ok && x == y
+		return ok && x == y, nil
 	case json.Number:
+		if !parseable(x) {
+			return false, errNumberRange
+		}
 		y, ok := b.(json.Number)
-		return ok && parseable(x) && parseable(y) && numCmp(x, y) == 0
+		if !ok {
+			return false, nil
+		}
+		if !parseable(y) {
+			return false, errNumberRange
+		}
+		return numCmp(x, y) == 0, nil
 	case string:
 		y, ok := b.(string)
-		return ok && strings.EqualFold(x, y)
+		return ok && strings.EqualFold(x, y), nil
 	case []any:
 		y, ok := b.([]any)
 		if !ok || len(x) != len(y) {
-			return false
+			return false, nil
 		}
+		same := true
 		for i := range x {
-			if !equal(x[i], y[i]) {
-				return false
+			eq, err := equal(x[i], y[i])
+			if err != nil {
+				return false, err
 			}
+			same = same && eq
 		}
-		return true
+		return same, nil
 	case map[string]any:
 		y, ok := b.(map[string]any)
 		if !ok || len(x) != len(y) {
-			return false
+			return false, nil
 		}
-		for k, xv := range x {
+		same := true
+		for _, k := range slices.Sorted(maps.Keys(x)) {
 			yv, ok := y[k]
-			if !ok || !equal(xv, yv) {
-				return false
+			if !ok {
+				same = false
+				continue
 			}
+			eq, err := equal(x[k], yv)
+			if err != nil {
+				return false, err
+			}
+			same = same && eq
 		}
-		return true
+		return same, nil
 	}
-	return false
+	return false, nil
 }

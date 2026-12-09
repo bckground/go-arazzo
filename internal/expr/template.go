@@ -7,9 +7,9 @@ import (
 	"unicode"
 )
 
-// Value compiles an arbitrary value: strings are templates. A string that
-// is exactly one expression yields the typed value; otherwise `{$expr}`
-// occurrences are embedded (scalars stringified, structures as JSON, strings
+// Value compiles an arbitrary value: strings are templates. A bare
+// expression string (`$inputs.n`) yields the typed value; `{$expr}`
+// occurrences, including a whole string "{$x}", are embedded (scalars stringified, structures as JSON, strings
 // as-is). Non-strings are literals; maps and slices recurse. A map shaped like
 // a 1.1 Selector Object (context, selector, type) is evaluated as a selector.
 type Value interface {
