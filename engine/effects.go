@@ -94,7 +94,7 @@ type Outcome struct {
 	Failure *Failure       `json:"failure"`
 }
 
-// FailureKind classifies a Failure: criteria, call, dependency, input, subworkflow or detour.
+// FailureKind classifies a Failure: criteria, call, dependency, input, subworkflow, detour or loop.
 type FailureKind string
 
 // Failure kinds.
@@ -105,6 +105,7 @@ const (
 	FailureInput       FailureKind = "input"
 	FailureSubworkflow FailureKind = "subworkflow"
 	FailureDetour      FailureKind = "detour"
+	FailureLoop        FailureKind = "loop" // too many transitions without an effect
 )
 
 // Failure describes why a workflow failed.

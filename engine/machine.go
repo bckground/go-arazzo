@@ -98,11 +98,20 @@ func (m *Machine) seq() int {
 	return s
 }
 
+// maxTransitions bounds the transitions between two effects. Beyond it the
+// workflow loops without effects, so the run fails.
+const maxTransitions = 10000
+
 // advance runs the top frame until an effect is pending or the machine finishes:
-// dependencies first, then a due detour, then the current step.
+// dependencies first, then a due detour, then the current step. It starts only
+// once no effect is pending, so its count is the transitions since the last one.
 func (m *Machine) advance() {
-	for m.st.Outcome == nil && len(m.st.Pending) == 0 {
+	for n := 0; m.st.Outcome == nil && len(m.st.Pending) == 0; n++ {
 		f, fl := m.top()
+		if n == maxTransitions {
+			m.abort(f, fl)
+			return
+		}
 		switch {
 		case f.Deps < len(fl.deps):
 			dep := fl.deps[f.Deps]
@@ -123,6 +132,17 @@ func (m *Machine) advance() {
 			m.begin(f, fl, fl.steps[f.Step], f.Attempt)
 		}
 	}
+}
+
+// abort fails the whole run, consulting no failure actions.
+func (m *Machine) abort(f *frame, fl *flow) {
+	failure := Failure{Workflow: f.Workflow, Kind: FailureLoop,
+		Message: fmt.Sprintf("%d transitions without an effect", maxTransitions)}
+	if i := f.active(); i < len(fl.steps) {
+		failure.Step = fl.steps[i].id
+	}
+	m.st.Frames = nil
+	m.st.Outcome = &Outcome{Failure: &failure}
 }
 
 // begin starts an attempt of step s: emits its call, or enters its workflow.
