@@ -297,6 +297,45 @@ var scenarios = []scenario{
 		trace:   []string{"remote/r#1"},
 	},
 	{
+		name: "imports: two levels, dependencies, step dependency", fixture: "imports.arazzo.yaml", workflow: "checkout",
+		results: append(slices.Clone(importResults), jsonResult(200, `[{"rate": "r7"}]`), jsonResult(200, `{"id": "o9"}`)),
+		trace: []string{
+			"setup/s#1", "billing/setup/s#1", "checkout/login#1", "billing/tax/compute/c#1", "billing/charge/order#1",
+		},
+	},
+	{
+		name: "imports: retry detour to an imported workflow", fixture: "imports.arazzo.yaml", workflow: "checkout",
+		results: []engine.Result{
+			jsonResult(200, `{}`), jsonResult(200, `{}`), jsonResult(401, `{}`), jsonResult(200, `{}`), jsonResult(200, `{}`),
+			jsonResult(200, `[{"rate": "r7"}]`), jsonResult(200, `{"id": "o9"}`),
+		},
+		trace: []string{
+			"setup/s#1", "billing/setup/s#1", "checkout/login#1", "billing/setup/s#1", "checkout/login#2",
+			"billing/tax/compute/c#1", "billing/charge/order#1",
+		},
+	},
+	{
+		name: "imports: goto an imported workflow", fixture: "imports.arazzo.yaml", workflow: "checkout",
+		results: append(slices.Clone(importResults), jsonResult(200, `[{"rate": "r7"}]`), jsonResult(500, `{}`), jsonResult(200, `{}`)),
+		trace: []string{
+			"setup/s#1", "billing/setup/s#1", "checkout/login#1", "billing/tax/compute/c#1", "billing/charge/order#1",
+			"billing/refund/r#1",
+		},
+	},
+	{
+		name: "imports: failure in an imported workflow", fixture: "imports.arazzo.yaml", workflow: "checkout",
+		results: append(slices.Clone(importResults), engine.Result{Err: "down"}, jsonResult(500, `{}`)),
+		trace: []string{
+			"setup/s#1", "billing/setup/s#1", "checkout/login#1", "billing/tax/compute/c#1", "billing/refund/r#1",
+		},
+		fails: engine.FailureCriteria,
+	},
+	{
+		name: "imports: step dependency on an imported workflow that has not run", fixture: "imports.arazzo.yaml", workflow: "orphan",
+		results: []engine.Result{jsonResult(200, `{}`)},
+		trace:   []string{"setup/s#1"}, fails: engine.FailureDependency,
+	},
+	{
 		name: "invalid UTF-8 in results", workflow: "w", src: head10 + `workflows:
   - workflowId: w
     steps:

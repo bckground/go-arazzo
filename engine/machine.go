@@ -20,7 +20,7 @@ type machineState struct {
 	NextSeq   int            `json:"nextSeq"`
 	Frames    []frame        `json:"frames"`
 	Pending   []effect       `json:"pending"`
-	Completed map[string]run `json:"completed"` // most recent successful run per workflow ID
+	Completed map[string]run `json:"completed"` // most recent successful run per qualified workflow ID
 	Outcome   *Outcome       `json:"outcome,omitempty"`
 }
 
@@ -256,11 +256,14 @@ func validResult(r Result) Result {
 	return r
 }
 
-// scope is the expression scope of frame f.
+// scope is the expression scope of frame f. $workflows reads the workflows
+// of fl's document, by unqualified ID.
 func (m *Machine) scope(f *frame, fl *flow) *expr.Scope {
-	wfs := make(map[string]expr.WorkflowIO, len(m.st.Completed))
+	wfs := map[string]expr.WorkflowIO{}
 	for id, r := range m.st.Completed {
-		wfs[id] = expr.WorkflowIO{Inputs: r.Inputs, Outputs: r.Outputs}
+		if m.wf.flows[id].prefix == fl.prefix {
+			wfs[strings.TrimPrefix(id, fl.prefix)] = expr.WorkflowIO{Inputs: r.Inputs, Outputs: r.Outputs}
+		}
 	}
 	return &expr.Scope{Inputs: f.Inputs, Steps: f.Outputs, Workflows: wfs, Sources: fl.sources, Self: fl.self}
 }

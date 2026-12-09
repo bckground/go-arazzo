@@ -10,6 +10,9 @@ import (
 type Document struct {
 	Arazzo  *arazzo.Arazzo
 	Sources *arazzo.SourceDocuments
+	// Imports holds one Document per arazzo source description whose workflows
+	// a reachable workflow references, by source description name. The library
+	// loads one level only, so the caller loads imported documents' sources.
 	Imports map[string]Document
 }
 
@@ -29,7 +32,7 @@ const (
 
 // Requirement is a source description a workflow needs a client for.
 type Requirement struct {
-	Source   string           `json:"source"`
+	Source   string           `json:"source"` // client key, as in Call.Source
 	Type     SourceType       `json:"type"`
 	Security []SecurityScheme `json:"security"`
 }

@@ -1,0 +1,52 @@
+arazzo: 1.1.0
+info:
+  title: Imports
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+  - name: billing
+    url: ./billing.arazzo.yaml
+    type: arazzo
+workflows:
+  - workflowId: checkout
+    dependsOn: [setup, $sourceDescriptions.billing.setup]
+    steps:
+      - stepId: login
+        operationId: loginUser
+        dependsOn: [$sourceDescriptions.billing.setup.steps.s]
+        successCriteria:
+          - condition: $statusCode == 200
+        onFailure:
+          - name: relogin
+            type: retry
+            workflowId: $sourceDescriptions.billing.setup
+            criteria:
+              - condition: $statusCode == 401
+      - stepId: pay
+        workflowId: $sourceDescriptions.billing.charge
+        parameters:
+          - {name: amount, value: 5}
+        outputs:
+          receipt: $outputs.receipt
+          who: $outputs.who
+        onFailure:
+          - name: rescue
+            type: goto
+            workflowId: $sourceDescriptions.billing.refund
+    outputs:
+      receipt: $steps.pay.outputs.receipt
+      who: $workflows.setup.outputs.who
+      billingWho: $steps.pay.outputs.who
+  - workflowId: setup
+    steps:
+      - {stepId: s, operationId: loginUser}
+    outputs:
+      who: $sourceDescriptions.petstore.url
+  - workflowId: orphan
+    dependsOn: [setup]
+    steps:
+      - stepId: o
+        operationId: loginUser
+        dependsOn: [$sourceDescriptions.billing.setup.steps.s]

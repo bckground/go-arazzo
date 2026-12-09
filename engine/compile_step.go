@@ -14,9 +14,9 @@ import (
 )
 
 func (c *compiler) workflow(w *arazzo.Workflow) *flow {
-	l := loc{workflow: w.WorkflowID}
+	l := loc{workflow: c.qualify(w.WorkflowID)}
 	a := c.doc.Arazzo
-	fl := &flow{id: w.WorkflowID, sources: map[string]map[string]any{}}
+	fl := &flow{id: l.workflow, prefix: c.qualify(""), sources: map[string]map[string]any{}}
 	for i, d := range w.DependsOn {
 		if id, ok := c.workflowRef(l, fmt.Sprintf("dependsOn[%d]", i), d); ok {
 			fl.deps = append(fl.deps, id)
@@ -78,8 +78,8 @@ func (c *compiler) step(workflowID string, s *arazzo.Step, inherited []rawParam,
 	} else {
 		t, ok := c.target(l, s)
 		if ok {
-			st.source, st.kind, st.op, st.security = t.source, t.kind, t.op, t.security
-			c.use(t.source, t.kind, t.security)
+			st.source, st.kind, st.op, st.security = c.qualify(t.source), t.kind, t.op, t.security
+			c.use(st.source, t.kind, t.security)
 		}
 		if s.CorrelationID != nil {
 			v, err := c.value(s.CorrelationID)

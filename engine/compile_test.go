@@ -90,42 +90,6 @@ func TestCompileErrors(t *testing.T) {
 			finding: engine.Finding{Workflow: "w", Field: "steps"},
 		},
 		{
-			name: "step dependsOn in another document",
-			src: head11 + `  - {name: remote, url: ./remote.arazzo.yaml, type: arazzo}
-workflows:
-  - workflowId: w
-    steps:
-      - stepId: a
-        operationId: $sourceDescriptions.petstore.loginUser
-        dependsOn: [$sourceDescriptions.remote.remote.steps.r]
-`,
-			want: "other Arazzo documents", unsupported: true,
-			finding: engine.Finding{Workflow: "w", Step: "a", Field: "dependsOn[0]"},
-		},
-		{
-			name: "workflow in another document",
-			src: head10 + `  - {name: remote, url: ./remote.arazzo.yaml, type: arazzo}
-workflows:
-  - workflowId: w
-    steps:
-      - {stepId: a, workflowId: $sourceDescriptions.remote.remote}
-`,
-			want: "other Arazzo documents", unsupported: true,
-			finding: engine.Finding{Workflow: "w", Step: "a", Field: "workflowId"},
-		},
-		{
-			name: "dependsOn in another document",
-			src: head10 + `  - {name: remote, url: ./remote.arazzo.yaml, type: arazzo}
-workflows:
-  - workflowId: w
-    dependsOn: [$sourceDescriptions.remote.remote]
-    steps:
-      - {stepId: a, operationId: $sourceDescriptions.petstore.loginUser}
-`,
-			want: "other Arazzo documents", unsupported: true,
-			finding: engine.Finding{Workflow: "w", Field: "dependsOn[0]"},
-		},
-		{
 			name: "dependsOn cycle",
 			src: head10 + `workflows:
   - workflowId: w

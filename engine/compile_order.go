@@ -10,18 +10,24 @@ import (
 	"github.com/speakeasy-api/openapi/arazzo"
 )
 
-var workflowStepRe = regexp.MustCompile(`^\$workflows\.([^.]+)\.steps\.([^.]+)$`)
+var (
+	workflowStepRe = regexp.MustCompile(`^\$workflows\.([^.]+)\.steps\.([^.]+)$`)
+	importStepRe   = regexp.MustCompile(`^\$sourceDescriptions\.([^.]+)\.([^.]+)\.steps\.([^.]+)$`)
+)
 
-// stepDeps compiles a step's dependsOn entries.
+// stepDeps compiles a step's dependsOn entries. A step of another workflow,
+// imported or not, is a prerequisite only: it never makes that workflow reachable.
 func (c *compiler) stepDeps(l loc, s *arazzo.Step, index map[string]int) []stepDep {
 	var deps []stepDep
 	for i, d := range s.DependsOn {
 		if m := workflowStepRe.FindStringSubmatch(d); m != nil {
-			deps = append(deps, stepDep{name: d, step: -1, workflow: m[1], id: m[2]})
+			deps = append(deps, stepDep{name: d, step: -1, workflow: c.qualify(m[1]), id: m[2]})
 			continue
 		}
-		if strings.HasPrefix(d, "$") {
-			c.fail(l, fmt.Sprintf("dependsOn[%d]", i), unsupported("workflows in other Arazzo documents"))
+		if m := importStepRe.FindStringSubmatch(d); m != nil {
+			if u := c.imported(l, fmt.Sprintf("dependsOn[%d]", i), m[1]); u != nil {
+				deps = append(deps, stepDep{name: d, step: -1, workflow: u.qualify(m[2]), id: m[3]})
+			}
 			continue
 		}
 		if j, ok := index[d]; ok {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,19 +35,44 @@ func inlineDoc(t *testing.T, src string) engine.Document {
 	return parseDoc(t, filepath.Join("testdata", "inline.arazzo.yaml"), strings.NewReader(src))
 }
 
+// parseDoc parses the document at path from r with its source descriptions
+// and, from disk, one Imports entry per loaded arazzo source description,
+// recursively. A document already on the import path is not imported again,
+// so the tree is finite.
 func parseDoc(t *testing.T, path string, r io.Reader) engine.Document {
 	t.Helper()
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return parseTree(t, abs, r, nil)
+}
+
+func parseTree(t *testing.T, abs string, r io.Reader, ancestors []string) engine.Document {
+	t.Helper()
 	ctx := context.Background()
 	a, _, err := arazzo.Unmarshal(ctx, r)
 	if err != nil {
 		t.Fatal(err)
 	}
 	sources, _ := arazzo.LoadSourceDescriptions(ctx, a, arazzo.LoadSourcesOptions{DocumentLocation: abs})
-	return engine.Document{Arazzo: a, Sources: sources}
+	doc := engine.Document{Arazzo: a, Sources: sources}
+	ancestors = append(slices.Clone(ancestors), abs)
+	for _, sd := range a.SourceDescriptions {
+		loaded := sources.Get(sd.Name)
+		if loaded == nil || loaded.Arazzo == nil || slices.Contains(ancestors, loaded.Location) {
+			continue
+		}
+		data, err := os.ReadFile(loaded.Location)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if doc.Imports == nil {
+			doc.Imports = map[string]engine.Document{}
+		}
+		doc.Imports[sd.Name] = parseTree(t, loaded.Location, bytes.NewReader(data), ancestors)
+	}
+	return doc
 }
 
 func compile(t *testing.T, doc engine.Document, workflowID string) *engine.Workflow {

@@ -12,14 +12,15 @@ import (
 type Workflow struct {
 	cfg   Config
 	root  string
-	flows map[string]*flow // by workflow ID
+	flows map[string]*flow // by qualified workflow ID, see unit.qualify
 	reqs  []Requirement
 	fp    string // fingerprint, see fingerprint
 }
 
 // flow is one compiled Arazzo workflow.
 type flow struct {
-	id      string
+	id      string             // qualified
+	prefix  string             // qualifies the workflow IDs of its document: empty, or its import path and "/"
 	inputs  *jsonschema.Schema // nil: any inputs
 	deps    []string           // dependsOn, in order
 	steps   []*step
@@ -35,11 +36,11 @@ type step struct {
 	deps        []stepDep // dependsOn, in list order
 	refs        []int     // steps whose outputs its own definition reads, in document order
 	joins       []int     // steps whose outputs it reads, inherited parameters and actions included, in document order
-	workflow    string    // workflow steps: the target workflow
+	workflow    string    // workflow steps: the target workflow, qualified
 	inputs      []param   // workflow steps: input name and value
 	onSuccess   []action
 	onFailure   []action
-	source      string
+	source      string   // qualified
 	kind        CallKind // operation steps
 	op          Operation
 	params      []param
@@ -55,7 +56,7 @@ type step struct {
 type stepDep struct {
 	name     string // as written
 	step     int    // index of a step of this workflow; -1 for another workflow's
-	workflow string
+	workflow string // qualified
 	id       string // step ID
 }
 
@@ -89,7 +90,7 @@ type action struct {
 	name       string
 	kind       actionKind
 	step       int
-	workflow   string
+	workflow   string  // qualified
 	inputs     []param // workflow target inputs
 	retryAfter time.Duration
 	retryLimit int

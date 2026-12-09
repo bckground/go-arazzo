@@ -63,14 +63,22 @@ func (w *Workflow) Restore(snap []byte) (*Machine, error) {
 }
 
 // fingerprint hashes what a compilation depends on: the workflow ID, the
-// Config, the Arazzo document and, per reachable workflow and step, the call
-// target compilation resolved from the source descriptions. Targets are hashed
-// as resolved, since the library's serialisation of a source document keeps
-// external references unresolved.
-func fingerprint(ctx context.Context, a *arazzo.Arazzo, workflowID string, cfg Config, flows map[string]*flow) (string, error) {
-	var doc bytes.Buffer
-	if err := arazzo.Marshal(ctx, a, &doc); err != nil {
-		return "", err
+// Config, the root Arazzo document, each reachable imported one with its path
+// and, per reachable workflow and step, the call target compilation resolved
+// from the source descriptions. Targets are hashed as resolved, since the
+// library's serialisation of a source document keeps external references
+// unresolved.
+func fingerprint(ctx context.Context, units map[string]*unit, workflowID string, cfg Config, flows map[string]*flow) (string, error) {
+	docs := make([][]byte, 0, 2*len(units))
+	for _, path := range slices.Sorted(maps.Keys(units)) {
+		var doc bytes.Buffer
+		if err := arazzo.Marshal(ctx, units[path].doc.Arazzo, &doc); err != nil {
+			return "", err
+		}
+		if path != "" {
+			docs = append(docs, []byte(path))
+		}
+		docs = append(docs, doc.Bytes())
 	}
 	config, err := json.Marshal(cfg)
 	if err != nil {
@@ -105,7 +113,7 @@ func fingerprint(ctx context.Context, a *arazzo.Arazzo, workflowID string, cfg C
 		return "", err
 	}
 	h := sha256.New()
-	for _, b := range [][]byte{[]byte(workflowID), config, doc.Bytes(), resolved} {
+	for _, b := range slices.Concat([][]byte{[]byte(workflowID), config, docs[0], resolved}, docs[1:]) {
 		_ = binary.Write(h, binary.BigEndian, uint64(len(b)))
 		_, _ = h.Write(b)
 	}

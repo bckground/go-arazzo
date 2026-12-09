@@ -1,0 +1,54 @@
+arazzo: 1.0.1
+info:
+  title: Billing
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./store.openapi.yaml
+    type: openapi
+  - name: tax
+    url: ./tax.arazzo.yaml
+    type: arazzo
+workflows:
+  - workflowId: setup
+    steps:
+      - stepId: s
+        operationId: getOrder
+        parameters:
+          - {name: id, in: path, value: setup}
+    outputs:
+      who: $sourceDescriptions.petstore.url
+  - workflowId: charge
+    inputs:
+      type: object
+      properties:
+        amount: {type: integer}
+      required: [amount]
+    steps:
+      - stepId: rate
+        workflowId: $sourceDescriptions.tax.compute
+        outputs:
+          rate: $outputs.rate
+      - stepId: order
+        operationId: getOrder
+        parameters:
+          - {name: id, in: path, value: $steps.rate.outputs.rate}
+        successCriteria:
+          - condition: $statusCode == 200
+        outputs:
+          id: $response.body#/id
+    outputs:
+      receipt: $steps.order.outputs.id
+      who: $workflows.setup.outputs.who
+  - workflowId: refund
+    steps:
+      - stepId: r
+        operationId: getOrder
+        parameters:
+          - {name: id, in: path, value: refund}
+        successCriteria:
+          - condition: $statusCode == 200
+        outputs:
+          status: $statusCode
+    outputs:
+      refunded: $steps.r.outputs.status

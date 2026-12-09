@@ -24,10 +24,15 @@ const (
 
 // Call asks the driver to perform one operation.
 type Call struct {
-	Seq           int                   `json:"seq"`
-	Workflow      string                `json:"workflow"`
-	Step          string                `json:"step"`
-	Attempt       int                   `json:"attempt"`
+	Seq int `json:"seq"`
+	// Workflow is the workflow ID, prefixed in an imported document by its
+	// import path: billing/tax/compute is workflow compute of the document
+	// imported as tax by the document imported as billing.
+	Workflow string `json:"workflow"`
+	Step     string `json:"step"`
+	Attempt  int    `json:"attempt"`
+	// Source is the client key: the source description name, prefixed like
+	// Workflow in an imported document (billing/ledger).
 	Source        string                `json:"source"`
 	Kind          CallKind              `json:"kind"`
 	Operation     Operation             `json:"operation"`
@@ -110,7 +115,7 @@ const (
 
 // Failure describes why a workflow failed.
 type Failure struct {
-	Workflow string      `json:"workflow"`
+	Workflow string      `json:"workflow"` // as in Call.Workflow
 	Step     string      `json:"step"`
 	Kind     FailureKind `json:"kind"`
 	Message  string      `json:"message"`

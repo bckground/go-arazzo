@@ -1,0 +1,22 @@
+arazzo: 1.1.0
+info:
+  title: Tax
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: compute
+    steps:
+      - stepId: c
+        operationId: findPetsByStatus
+        parameters:
+          - {name: status, in: query, value: sold}
+        outputs:
+          rate:
+            context: $response.body
+            selector: $[0].rate
+            type: jsonpath
+    outputs:
+      rate: $steps.c.outputs.rate

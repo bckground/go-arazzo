@@ -22,25 +22,27 @@ func Compile(ctx context.Context, doc Document, workflowID string, cfg Config) (
 	if doc.Arazzo == nil {
 		return nil, &CompileError{Findings: []Finding{{Message: "no Arazzo document"}}}
 	}
-	if fs := validate(ctx, doc); len(fs) > 0 {
+	if fs := validate(ctx, doc, ""); len(fs) > 0 {
 		return nil, &CompileError{Findings: fs}
 	}
 	if doc.Arazzo.Workflows.Find(workflowID) == nil {
 		return nil, &CompileError{Findings: []Finding{{Workflow: workflowID, Message: "workflow not found"}}}
 	}
+	root := &unit{doc: doc, ver: version(doc.Arazzo.Arazzo)}
 	c := &compiler{
-		doc: doc, ver: version(doc.Arazzo.Arazzo), used: map[string]map[string]SecurityScheme{}, types: map[string]SourceType{},
-		flows: map[string]*flow{}, queue: []string{workflowID},
+		ctx: ctx, used: map[string]map[string]SecurityScheme{}, types: map[string]SourceType{},
+		flows: map[string]*flow{}, units: map[string]*unit{"": root}, queue: []queued{{root, workflowID}},
 	}
 	for i := 0; i < len(c.queue); i++ {
-		id := c.queue[i]
-		c.flows[id] = c.workflow(doc.Arazzo.Workflows.Find(id))
+		q := c.queue[i]
+		c.unit = q.u
+		c.flows[q.u.qualify(q.id)] = c.workflow(q.u.doc.Arazzo.Workflows.Find(q.id))
 	}
 	c.cycles()
 	if len(c.findings) > 0 {
 		return nil, &CompileError{Findings: c.findings}
 	}
-	fp, err := fingerprint(ctx, doc.Arazzo, workflowID, cfg, c.flows)
+	fp, err := fingerprint(ctx, c.units, workflowID, cfg, c.flows)
 	if err != nil {
 		return nil, &CompileError{Findings: []Finding{{Message: "fingerprint: " + err.Error()}}}
 	}
@@ -48,13 +50,17 @@ func Compile(ctx context.Context, doc Document, workflowID string, cfg Config) (
 }
 
 // validate runs the library's validation. Only error-severity findings count.
-func validate(ctx context.Context, doc Document) []Finding {
+// Findings of an imported document start with its import path.
+func validate(ctx context.Context, doc Document, path string) []Finding {
 	errs := doc.Arazzo.Validate(ctx)
 	errs = append(errs, doc.Arazzo.ValidateSources(ctx, doc.Sources)...)
 	validation.SortValidationErrors(errs)
 	var fs []Finding
 	for _, err := range errs {
 		f := Finding{Message: err.Error()}
+		if path != "" {
+			f.Message = path + ": " + f.Message
+		}
 		var ve *validation.Error
 		if errors.As(err, &ve) {
 			if ve.Severity != validation.SeverityError {
@@ -74,16 +80,41 @@ func version(v string) expr.Version {
 	return expr.V11
 }
 
+// unit is a reachable document: the root, or an import.
+type unit struct {
+	path string // import names from the root, joined by "/"; empty for the root
+	doc  Document
+	ver  expr.Version
+}
+
+// qualify prefixes a workflow ID or source description name of u with u's
+// import path: billing/tax/compute is workflow compute of the document
+// imported as tax by the document imported as billing.
+func (u *unit) qualify(name string) string {
+	if u.path == "" {
+		return name
+	}
+	return u.path + "/" + name
+}
+
+// queued is a reachable workflow: its document and its ID there.
+type queued struct {
+	u  *unit
+	id string
+}
+
 // compiler accumulates findings, the security schemes each source description
-// needs, and the reachable workflows.
+// needs, and the reachable workflows. It compiles one workflow at a time, in
+// the unit of that workflow's document.
 type compiler struct {
-	doc      Document
-	ver      expr.Version
+	*unit
+	ctx      context.Context
 	findings []Finding
-	used     map[string]map[string]SecurityScheme // source -> scheme key -> scheme
-	types    map[string]SourceType                // source -> type
-	flows    map[string]*flow
-	queue    []string // reachable workflow IDs, in discovery order
+	used     map[string]map[string]SecurityScheme // qualified source -> scheme key -> scheme
+	types    map[string]SourceType                // qualified source -> type
+	flows    map[string]*flow                     // by qualified workflow ID
+	units    map[string]*unit                     // by path; nil: invalid document
+	queue    []queued                             // reachable workflows, in discovery order
 }
 
 // loc locates a finding.
@@ -101,21 +132,54 @@ func unsupported(what string) error {
 	return fmt.Errorf("%s: %w", what, ErrUnsupported)
 }
 
-// workflowRef resolves a reference to a workflow of this document and queues it for compilation.
+// workflowRef resolves a reference to a workflow of this document, or of an
+// imported one (`$sourceDescriptions.<name>.<workflowId>`), and queues it for
+// compilation. It returns the qualified workflow ID.
 func (c *compiler) workflowRef(l loc, field string, ref expression.Expression) (string, bool) {
+	u, id := c.unit, ref.String()
 	if ref.IsExpression(expression.WithArazzo11Grammar()) {
-		c.fail(l, field, unsupported("workflows in other Arazzo documents"))
+		_, name, parts, _ := ref.GetParts()
+		if u = c.imported(l, field, name); u == nil {
+			return "", false
+		}
+		id = strings.Join(parts, ".")
+	}
+	q := u.qualify(id)
+	if u.doc.Arazzo.Workflows.Find(id) == nil {
+		c.fail(l, field, fmt.Errorf("workflow %q not found", q))
 		return "", false
 	}
-	id := ref.String()
-	if c.doc.Arazzo.Workflows.Find(id) == nil {
-		c.fail(l, field, fmt.Errorf("workflow %q not found", id))
-		return "", false
+	if i := slices.IndexFunc(c.queue, func(e queued) bool { return e.u.qualify(e.id) == q }); i >= 0 {
+		if c.queue[i].u != u {
+			c.fail(l, field, fmt.Errorf("workflow ID %q is used by two documents", q))
+			return "", false
+		}
+		return q, true
 	}
-	if !slices.Contains(c.queue, id) {
-		c.queue = append(c.queue, id)
+	c.queue = append(c.queue, queued{u, id})
+	return q, true
+}
+
+// imported returns the unit of the document this document imports as name,
+// validating it when first reached; nil after a finding.
+func (c *compiler) imported(l loc, field, name string) *unit {
+	path := c.qualify(name)
+	if u, ok := c.units[path]; ok {
+		return u
 	}
-	return id, true
+	doc, ok := c.doc.Imports[name]
+	if !ok || doc.Arazzo == nil {
+		c.fail(l, field, fmt.Errorf("imported document %q is not in Document.Imports", path))
+		return nil
+	}
+	var u *unit
+	if fs := validate(c.ctx, doc, path); len(fs) > 0 {
+		c.findings = append(c.findings, fs...)
+	} else {
+		u = &unit{path: path, doc: doc, ver: version(doc.Arazzo.Arazzo)}
+	}
+	c.units[path] = u
+	return u
 }
 
 // cycles reports each dependsOn cycle among the reachable workflows.
@@ -139,8 +203,8 @@ func (c *compiler) cycles() {
 		path = path[:len(path)-1]
 		state[id] = done
 	}
-	for _, id := range c.queue {
-		if state[id] == 0 {
+	for _, q := range c.queue {
+		if id := q.u.qualify(q.id); state[id] == 0 {
 			visit(id)
 		}
 	}
