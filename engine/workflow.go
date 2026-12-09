@@ -14,6 +14,7 @@ type Workflow struct {
 	root  string
 	flows map[string]*flow // by workflow ID
 	reqs  []Requirement
+	fp    string // fingerprint, see fingerprint
 }
 
 // flow is one compiled Arazzo workflow.

@@ -11,6 +11,8 @@ import (
 var (
 	ErrUnsupported = errors.New("unsupported")
 	ErrStaleEffect = errors.New("stale effect")
+	// ErrSnapshotMismatch: the snapshot is of another workflow, document, Config or format version.
+	ErrSnapshotMismatch = errors.New("snapshot mismatch")
 )
 
 // ConfigError reports an invalid Config field.

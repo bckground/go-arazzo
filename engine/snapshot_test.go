@@ -1,0 +1,247 @@
+package engine_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bckground/go-arazzo/engine"
+)
+
+// petDocIn writes the pet-1.0 fixture and its OpenAPI document to dir, the
+// latter edited by edit, and loads them from there.
+func petDocIn(t *testing.T, dir string, edit func(string) string) engine.Document {
+	t.Helper()
+	for _, name := range []string{"pet-1.0.arazzo.yaml", "petstore.openapi.yaml"} {
+		data, err := os.ReadFile(filepath.Join("testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name == "petstore.openapi.yaml" {
+			data = []byte(edit(string(data)))
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(dir, "pet-1.0.arazzo.yaml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return parseDoc(t, path, bytes.NewReader(data))
+}
+
+func snapshot(t *testing.T, m *engine.Machine) []byte {
+	t.Helper()
+	b, err := m.Snapshot()
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	return b
+}
+
+func restore(t *testing.T, w *engine.Workflow, b []byte) *engine.Machine {
+	t.Helper()
+	m, err := w.Restore(b)
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	return m
+}
+
+// snapshotField decodes one top-level field of a snapshot.
+func snapshotField(t *testing.T, b []byte, name string) string {
+	t.Helper()
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		t.Fatal(err)
+	}
+	return string(fields[name])
+}
+
+func TestRestoreAcceptsAnotherCompilation(t *testing.T) {
+	doc := loadDoc(t, "pet-1.0.arazzo.yaml")
+	w := compile(t, doc, "loginUserAndRetrievePet")
+	m := start(t, w, petInputs)
+	b := snapshot(t, m)
+	fp := snapshotField(t, b, "fingerprint")
+	restore(t, compile(t, doc, "loginUserAndRetrievePet"), b)
+	for range 5 {
+		other := compile(t, petDocIn(t, t.TempDir(), func(s string) string { return s }), "loginUserAndRetrievePet")
+		r := restore(t, other, b)
+		if !reflect.DeepEqual(r.Pending(), m.Pending()) {
+			t.Errorf("pending = %+v, want %+v", r.Pending(), m.Pending())
+		}
+		if got := snapshotField(t, snapshot(t, start(t, other, petInputs)), "fingerprint"); got != fp {
+			t.Errorf("fingerprint = %s, want %s", got, fp)
+		}
+	}
+}
+
+func TestRestoreRejectsMismatch(t *testing.T) {
+	const src = head10 + `workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, operationId: loginUser, parameters: [{name: username, in: query, value: ada}]}
+  - workflowId: v
+    steps:
+      - {stepId: a, operationId: loginUser, parameters: [{name: username, in: query, value: ada}]}
+`
+	ctx := context.Background()
+	doc := inlineDoc(t, src)
+	b := snapshot(t, start(t, compile(t, doc, "w"), nil))
+	var fields map[string]any
+	if err := json.Unmarshal(b, &fields); err != nil {
+		t.Fatal(err)
+	}
+	fields["version"] = 2
+	otherVersion, err := json.Marshal(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherConfig, err := engine.Compile(ctx, doc, "w", engine.Config{MaxRetryDelay: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherSource, err := engine.Compile(ctx, petDocIn(t, t.TempDir(), func(s string) string {
+		return strings.Replace(s, "title: Petstore", "title: Petstore 2", 1)
+	}), "loginUserAndRetrievePet", testConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	petSnap := snapshot(t, start(t, compile(t, loadDoc(t, "pet-1.0.arazzo.yaml"), "loginUserAndRetrievePet"), petInputs))
+	tests := []struct {
+		name     string
+		w        *engine.Workflow
+		snapshot []byte
+	}{
+		{"other workflow ID", compile(t, doc, "v"), b},
+		{"other config", otherConfig, b},
+		{"other document", compile(t, inlineDoc(t, strings.Replace(src, "value: ada", "value: bob", 1)), "w"), b},
+		{"other source document", otherSource, petSnap},
+		{"other format version", compile(t, doc, "w"), otherVersion},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := tt.w.Restore(tt.snapshot); !errors.Is(err, engine.ErrSnapshotMismatch) {
+				t.Errorf("Restore = %v, want ErrSnapshotMismatch", err)
+			}
+		})
+	}
+	if _, err := compile(t, doc, "w").Restore([]byte(`{`)); err == nil {
+		t.Error("Restore of malformed JSON succeeded")
+	}
+}
+
+func TestSnapshotPreservesNumbers(t *testing.T) {
+	doc := inlineDoc(t, head10+`workflows:
+  - workflowId: w
+    inputs: {type: object, properties: {big: {type: integer}}}
+    steps:
+      - stepId: a
+        operationId: loginUser
+        parameters:
+          - {name: username, in: query, value: $inputs.big}
+        outputs:
+          body: $response.body
+      - stepId: b
+        operationId: loginUser
+    outputs:
+      in: $inputs.big
+      body: $steps.a.outputs.body
+`)
+	w := compile(t, doc, "w")
+	const big = "9007199254740993" // 2^53 + 1
+	m := start(t, w, map[string]any{"big": json.Number(big)})
+	m = restore(t, w, snapshot(t, m))
+	if p := m.Pending()[0].(engine.Call).Parameters[0].Value; p != json.Number(big) {
+		t.Errorf("parameter = %#v, want json.Number(%s)", p, big)
+	}
+	if err := m.Deliver(1, jsonResult(200, `{"n": 18446744073709551617, "f": 1.50}`)); err != nil {
+		t.Fatal(err)
+	}
+	m = restore(t, w, snapshot(t, m))
+	if err := m.Deliver(2, jsonResult(200, `{}`)); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"in":   json.Number(big),
+		"body": map[string]any{"n": json.Number("18446744073709551617"), "f": json.Number("1.50")},
+	}
+	out, _ := m.Outcome()
+	if out.Failure != nil || !reflect.DeepEqual(out.Outputs, want) {
+		t.Errorf("outcome = %#v, want outputs %#v", out, want)
+	}
+}
+
+// TestSnapshotOfFinishedMachines covers every way a machine finishes: frames
+// and pending effects serialise as empty arrays, and a restored machine keeps
+// the outcome.
+func TestSnapshotOfFinishedMachines(t *testing.T) {
+	tests := []struct {
+		name    string
+		src     string
+		results []engine.Result
+	}{
+		{"success", head10 + `workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, operationId: loginUser, outputs: {body: $response.body}}
+    outputs:
+      body: $steps.a.outputs.body
+`, []engine.Result{jsonResult(200, `{}`)}},
+		{"failure without effects", head10 + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: addPet
+        requestBody:
+          payload: {name: x}
+          replacements:
+            - {target: /missing/deep, value: y}
+`, nil},
+		{"loop guard", head10 + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: addPet
+        requestBody:
+          payload: {name: x}
+          replacements:
+            - {target: /missing/deep, value: y}
+        onFailure:
+          - {name: again, type: goto, stepId: a}
+`, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			w := compile(t, inlineDoc(t, tt.src), "w")
+			m := start(t, w, nil)
+			_, want := driveEffects(t, m, tt.results...)
+			b := snapshot(t, m)
+			for _, field := range []string{"frames", "pending"} {
+				if got := snapshotField(t, b, field); got != "[]" {
+					t.Errorf("%s = %s, want []", field, got)
+				}
+			}
+			r := restore(t, w, b)
+			if got, ok := r.Outcome(); !ok || !reflect.DeepEqual(got, want) {
+				t.Errorf("outcome = %+v, %v; want %+v", got, ok, want)
+			}
+			if p := r.Pending(); len(p) != 0 {
+				t.Errorf("pending = %v", p)
+			}
+			if again := snapshot(t, r); !bytes.Equal(again, b) {
+				t.Errorf("snapshot of restored machine:\n%s\nwant\n%s", again, b)
+			}
+		})
+	}
+}

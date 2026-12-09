@@ -40,7 +40,11 @@ func Compile(ctx context.Context, doc Document, workflowID string, cfg Config) (
 	if len(c.findings) > 0 {
 		return nil, &CompileError{Findings: c.findings}
 	}
-	return &Workflow{cfg: cfg, root: workflowID, flows: c.flows, reqs: c.requirements()}, nil
+	fp, err := fingerprint(ctx, doc, workflowID, cfg)
+	if err != nil {
+		return nil, &CompileError{Findings: []Finding{{Message: "fingerprint: " + err.Error()}}}
+	}
+	return &Workflow{cfg: cfg, root: workflowID, flows: c.flows, reqs: c.requirements(), fp: fp}, nil
 }
 
 // validate runs the library's validation. Only error-severity findings count.
