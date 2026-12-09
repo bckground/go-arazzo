@@ -312,3 +312,28 @@ func TestCancelledReceives(t *testing.T) {
 		})
 	}
 }
+
+// TestRetryDetourToReceiveBlocks: a retry detour runs its receive target blocking.
+func TestRetryDetourToReceiveBlocks(t *testing.T) {
+	doc := inlineDoc(t, headAsync+`workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: $sourceDescriptions.petstore.loginUser
+        successCriteria: [{condition: $statusCode == 200}]
+        onFailure:
+          - {name: again, type: retry, stepId: confirm}
+      - stepId: confirm
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+`)
+	m := start(t, compile(t, doc, "w"), nil)
+	deliver(t, m, "w/a#1", jsonResult(500, `{}`))
+	if got, want := trace(m.Pending()), []string{"w/confirm#1"}; !slices.Equal(got, want) {
+		t.Fatalf("pending = %v, want %v", got, want)
+	}
+	deliver(t, m, "w/confirm#1", message(`{}`))
+	if got, want := trace(m.Pending()), []string{"w/a#2"}; !slices.Equal(got, want) {
+		t.Fatalf("pending = %v, want %v (detour done before the retry)", got, want)
+	}
+}
