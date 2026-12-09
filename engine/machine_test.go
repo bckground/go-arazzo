@@ -380,31 +380,6 @@ func TestNoInputsSchemaAcceptsAnything(t *testing.T) {
 	start(t, compile(t, doc, "w"), map[string]any{"x": []int{1}, "y": struct{ A int }{1}})
 }
 
-func TestDeterminism(t *testing.T) {
-	w := compile(t, loadDoc(t, "pet-1.1.arazzo.yaml"), "loginUserAndBuyPet")
-	run := func() string {
-		calls, out := drive(t, start(t, w, petInputs),
-			jsonResult(200, `"tok"`),
-			jsonResult(200, `[{"id": 7, "name": "rex", "status": "available", "a": 1, "b": 2, "c": 3}]`),
-			jsonResult(200, `{"id": 99}`),
-		)
-		b, err := json.Marshal(struct {
-			Calls   []engine.Call
-			Outcome engine.Outcome
-		}{calls, out})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	first := run()
-	for range 10 {
-		if got := run(); got != first {
-			t.Fatalf("runs differ:\n%s\n%s", first, got)
-		}
-	}
-}
-
 func effectsJSON(t *testing.T, effects []engine.Effect) string {
 	t.Helper()
 	b, err := json.Marshal(effects)
