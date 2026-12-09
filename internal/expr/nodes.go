@@ -1,0 +1,150 @@
+package expr
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/speakeasy-api/jsonpath/pkg/jsonpath"
+	"go.yaml.in/yaml/v3"
+)
+
+// jsonPath is a compiled RFC 9535 query, optionally containing `{$expr}`
+// occurrences that are substituted before compilation.
+type jsonPath struct {
+	t     *template
+	fixed *jsonpath.JSONPath // set when t has no expressions
+}
+
+func parseJSONPath(s string, ver Version) (jsonPath, error) {
+	t, err := parseTemplate(s, ver)
+	if err != nil {
+		return jsonPath{}, err
+	}
+	if t.hasExpr() {
+		return jsonPath{t: t}, nil
+	}
+	p, err := compileJSONPath(s)
+	return jsonPath{fixed: p}, err
+}
+
+func compileJSONPath(s string) (p *jsonpath.JSONPath, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("jsonpath %q: %v", s, r)
+		}
+	}()
+	return jsonpath.NewPath(s)
+}
+
+func (j jsonPath) stepRefs() []string {
+	if j.t == nil {
+		return nil
+	}
+	return j.t.stepRefs()
+}
+
+func (j jsonPath) compile(sc *Scope) (*jsonpath.JSONPath, error) {
+	if j.fixed != nil {
+		return j.fixed, nil
+	}
+	return compileJSONPath(j.t.eval(sc))
+}
+
+// query returns the live nodes matched in root.
+func query(p *jsonpath.JSONPath, root *yaml.Node) (nodes []*yaml.Node, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("jsonpath: %v", r)
+		}
+	}()
+	return p.Query(root), nil
+}
+
+// queryValues evaluates the path against v and returns matched values.
+func (j jsonPath) queryValues(sc *Scope, v any) ([]any, error) {
+	p, err := j.compile(sc)
+	if err != nil {
+		return nil, err
+	}
+	nodes, err := query(p, toNode(v))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]any, len(nodes))
+	for i, n := range nodes {
+		out[i] = fromNode(n)
+	}
+	return out, nil
+}
+
+func toNode(v any) *yaml.Node {
+	switch x := v.(type) {
+	case nil:
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!null", Value: "null"}
+	case bool:
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!bool", Value: fmt.Sprint(x)}
+	case json.Number:
+		tag := "!!int"
+		if strings.ContainsAny(string(x), ".eE") {
+			tag = "!!float"
+		}
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: string(x)}
+	case string:
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: x}
+	case []any:
+		n := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+		for _, e := range x {
+			n.Content = append(n.Content, toNode(e))
+		}
+		return n
+	case map[string]any:
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		n := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+		for _, k := range keys {
+			n.Content = append(n.Content, toNode(k), toNode(x[k]))
+		}
+		return n
+	}
+	return toNode(nil)
+}
+
+func fromNode(n *yaml.Node) any {
+	switch n.Kind {
+	case yaml.AliasNode:
+		if n.Alias != nil {
+			return fromNode(n.Alias)
+		}
+	case yaml.SequenceNode:
+		out := make([]any, len(n.Content))
+		for i, c := range n.Content {
+			out[i] = fromNode(c)
+		}
+		return out
+	case yaml.MappingNode:
+		out := make(map[string]any, len(n.Content)/2)
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			out[n.Content[i].Value] = fromNode(n.Content[i+1])
+		}
+		return out
+	case yaml.ScalarNode:
+		switch n.Tag {
+		case "!!null":
+			return nil
+		case "!!bool":
+			return n.Value == "true"
+		case "!!int", "!!float":
+			return json.Number(n.Value)
+		}
+		return n.Value
+	}
+	return nil
+}
+
+var errNoMatch = errors.New("jsonpath matched nothing")

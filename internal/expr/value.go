@@ -1,0 +1,90 @@
+// Package expr evaluates Arazzo runtime expressions, criteria, selectors, payload templates and replacements.
+package expr
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"strings"
+)
+
+// Version selects the Arazzo expression grammar.
+type Version int
+
+// Arazzo expression grammar versions.
+const (
+	V10 Version = iota
+	V11
+)
+
+// ErrUnsupported marks features the package does not implement.
+var ErrUnsupported = errors.New("unsupported")
+
+// Normalize converts any Go value into the value model (numbers become json.Number).
+func Normalize(v any) (any, error) {
+	switch x := v.(type) {
+	case nil, bool, string, json.Number:
+		return x, nil
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			n, err := Normalize(e)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = n
+		}
+		return out, nil
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			n, err := Normalize(e)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = n
+		}
+		return out, nil
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	return decodeJSON(b)
+}
+
+func decodeJSON(b []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("trailing data after JSON value")
+	}
+	return v, nil
+}
+
+// DecodeBody decodes a response body or message payload: JSON media types
+// (application/json, +json) are parsed; empty contentType is parsed as JSON if
+// valid, else string; other types are strings; an empty body is nil.
+func DecodeBody(contentType string, body []byte) any {
+	if len(body) == 0 {
+		return nil
+	}
+	isJSON := contentType == ""
+	if !isJSON {
+		if mt, _, err := mime.ParseMediaType(contentType); err == nil {
+			isJSON = mt == "application/json" || strings.HasSuffix(mt, "+json")
+		}
+	}
+	if isJSON {
+		if v, err := decodeJSON(body); err == nil {
+			return v
+		}
+	}
+	return string(body)
+}

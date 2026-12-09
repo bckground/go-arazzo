@@ -1,0 +1,235 @@
+package expr
+
+import (
+	"errors"
+	"testing"
+)
+
+func TestSimpleCriterion(t *testing.T) {
+	tests := []struct {
+		cond string
+		want bool
+	}{
+		{"true", true},
+		{"false", false},
+		{"$statusCode == 200", true},
+		{"$statusCode != 200", false},
+		{"$statusCode >= 200 && $statusCode < 300", true},
+		{"$statusCode <= 199", false},
+		{"$statusCode > 199", true},
+		{"$statusCode == '200'", true},
+		{"'200' == $statusCode", true},
+		{"$statusCode == 'abc'", false},
+		{"$statusCode != 'abc'", true},
+		{"$statusCode == 200.0", true},
+		{"$statusCode == 2e2", true},
+		{"$method == 'get'", true},
+		{"$response.body.count == 2", true},
+		{"$response.body.count > 1", true},
+		{"$response.body.items[0].id == '7'", true},
+		{"$response.body.items[3].id == null", true},
+		{"$response.body#/items/0/id == '7'", true},
+		{"$response.body.name == 'WIDGET'", true},
+		{"$response.body.name != 'gadget'", true},
+		{"$response.body.name < 'Zed'", true},
+		{"$response.body.ok", true},
+		{"$response.body.ok == true", true},
+		{"!$response.body.ok", false},
+		{"!($statusCode == 404)", true},
+		{"!(!true)", true},
+		{"$response.body.missing == null", true},
+		{"$response.body.name == null", false},
+		{"$response.body.name != null", true},
+		{"null == null", true},
+		{"null != null", false},
+		{"null == 0", false},
+		{"null == ''", false},
+		{"'it''s' == 'IT''S'", true},
+		{"-1 < 0", true},
+		{"true || false && false", true},
+		{"(true || false) && false", false},
+		{"false && $nope", false},
+		{"true || $inputs.zz.q == 1", true},
+		{"!true == false", true},
+		{"true == true && 1 < 2", true},
+		{"  $statusCode==200  ", true},
+		{"($statusCode == 200)", true},
+		{"$inputs.a.b == 'dotted'", true},
+		{"$inputs.a.c == 'other'", true},
+		{"$inputs.obj.a == 'x'", true},
+		{"$inputs.obj.list[1] == 2", true},
+		{"$inputs.n > 2.5", true},
+		{"$request.header.X-Id == 'abc'", true},
+		{"$request.query.q == 'term'", true},
+		{"$request.path.id == 9", true},
+		{"$steps.s1.outputs.token == 'tok'", true},
+		{"$steps.s1.outputs.obj.a == 'sa'", true},
+		{"$workflows.w.outputs.r == 'wr'", true},
+		{"$outputs.out == 'o1'", true},
+		{"$response.body == $response.body", true},
+		{"$inputs.obj == $inputs.obj", true},
+		{"$inputs.obj != $inputs.a", true},
+		// errors evaluate to false
+		{"$response.body.name", false},
+		{"1 < null", false},
+		{"null < 1", false},
+		{"!1", false},
+		{"1 && true", false},
+		{"true && 'x'", false},
+		{"'a' < 1", false},
+		{"true < false", false},
+		{"$nope.x == 1", false},
+	}
+	for _, v := range []Version{V10, V11} {
+		for _, tt := range tests {
+			t.Run(verName(v)+"/"+tt.cond, func(t *testing.T) {
+				c, err := ParseCriterion(CriterionSpec{Condition: tt.cond}, v)
+				if err != nil {
+					// runtime-error rows with unparsable expressions may fail at parse
+					if tt.want {
+						t.Fatal(err)
+					}
+					return
+				}
+				if got := c.Eval(testScope()); got != tt.want {
+					t.Errorf("got %v, want %v", got, tt.want)
+				}
+			})
+		}
+	}
+}
+
+func TestSimpleCriterionExplicitType(t *testing.T) {
+	c, err := ParseCriterion(CriterionSpec{Condition: "1 == 1", Type: "simple"}, V10)
+	if err != nil || !c.Eval(&Scope{}) {
+		t.Fatal(err)
+	}
+}
+
+func TestSimpleCriterionSyntaxErrors(t *testing.T) {
+	for _, cond := range []string{
+		"", "$statusCode ==", "(", ")", "(true", "'abc", "1 +", "==", "&& true", "true &&", "!", "1 2",
+		"$response.body.items[x]", "$response.body.items[1", "$bogus == 1", "$response.body.count#/a == 1",
+		"true |", "1 = 1", "$inputs.x[0].", "1 <> 2",
+	} {
+		if _, err := ParseCriterion(CriterionSpec{Condition: cond}, V11); err == nil {
+			t.Errorf("%q: want error", cond)
+		}
+	}
+}
+
+func TestSimple10Grammar(t *testing.T) {
+	// $self and $message exist only in 1.1.
+	if _, err := ParseCriterion(CriterionSpec{Condition: "$self == 'x'"}, V10); err == nil {
+		t.Error("1.0: want error")
+	}
+	if _, err := ParseCriterion(CriterionSpec{Condition: "$self != null"}, V11); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestRegexCriterion(t *testing.T) {
+	tests := []struct {
+		name, ctx, cond string
+		want            bool
+	}{
+		{"match", "$response.body#/name", "^Wid", true},
+		{"unanchored", "$response.body#/name", "idg", true},
+		{"no match", "$response.body#/name", "^get", false},
+		{"case sensitive", "$response.body#/name", "widget", false},
+		{"number stringified", "$statusCode", `^2\d\d$`, true},
+		{"structure as json", "$inputs.obj", `"a":"x"`, true},
+		{"nil context", "$response.body#/missing", ".*", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := ParseCriterion(CriterionSpec{Context: tt.ctx, Condition: tt.cond, Type: "regex"}, V11)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Eval(testScope()); got != tt.want {
+				t.Errorf("got %v", got)
+			}
+		})
+	}
+}
+
+func TestJSONPathCriterion(t *testing.T) {
+	tests := []struct {
+		cond string
+		want bool
+	}{
+		{"$.items[?@.id == '7']", true},
+		{"$.items[?@.id == '9']", false},
+		{"$.count", true},
+		{"$.nope", false},
+		{"$.nums[?@ > 2]", true},
+		{"$.nums[?@ > 3]", false},
+		{"$.nums[?@ == 2]", true},
+		{"$.items[?@.id == '{$inputs.id}']", true},
+		{"$.items[?@.id == '{$inputs.nope}']", false},
+		{"$.items[?@.id == '{$steps.s2.outputs.x}']", false},
+	}
+	for _, v := range []Version{V10, V11} {
+		for _, tt := range tests {
+			t.Run(verName(v)+"/"+tt.cond, func(t *testing.T) {
+				c, err := ParseCriterion(CriterionSpec{
+					Context: "$response.body", Condition: tt.cond, Type: "jsonpath", TypeVersion: "rfc9535",
+				}, v)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := c.Eval(testScope()); got != tt.want {
+					t.Errorf("got %v, want %v", got, tt.want)
+				}
+			})
+		}
+	}
+}
+
+func TestJSONPathCriterionNilContext(t *testing.T) {
+	c, _ := ParseCriterion(CriterionSpec{Context: "$response.body#/nope", Condition: "$", Type: "jsonpath"}, V11)
+	if c.Eval(testScope()) {
+		t.Error("nil context must fail")
+	}
+}
+
+func TestCriterionStepRefs(t *testing.T) {
+	c, _ := ParseCriterion(CriterionSpec{Condition: "$steps.b.outputs.x == 1 && $steps.a.outputs.y == $steps.b.outputs.z"}, V10)
+	assertEqual(t, c.StepRefs(), []string{"a", "b"})
+	c, _ = ParseCriterion(CriterionSpec{Context: "$steps.s.outputs.o", Condition: "x", Type: "regex"}, V10)
+	assertEqual(t, c.StepRefs(), []string{"s"})
+	c, _ = ParseCriterion(CriterionSpec{Context: "$response.body", Condition: "$[?@.a == '{$steps.q.outputs.o}']", Type: "jsonpath"}, V10)
+	assertEqual(t, c.StepRefs(), []string{"q"})
+	c, _ = ParseCriterion(CriterionSpec{Condition: "true"}, V10)
+	assertEqual(t, c.StepRefs(), []string(nil))
+}
+
+func TestCriterionParseErrors(t *testing.T) {
+	tests := []struct {
+		name        string
+		spec        CriterionSpec
+		unsupported bool
+	}{
+		{"regex bad pattern", CriterionSpec{Context: "$statusCode", Condition: "(", Type: "regex"}, false},
+		{"regex no context", CriterionSpec{Condition: "a", Type: "regex"}, false},
+		{"regex bad context", CriterionSpec{Context: "nope", Condition: "a", Type: "regex"}, false},
+		{"jsonpath no context", CriterionSpec{Condition: "$", Type: "jsonpath"}, false},
+		{"jsonpath bad syntax", CriterionSpec{Context: "$statusCode", Condition: "$[?", Type: "jsonpath"}, false},
+		{"unknown type", CriterionSpec{Context: "$statusCode", Condition: "a", Type: "nope"}, false},
+		{"xpath", CriterionSpec{Context: "$response.body", Condition: "/a", Type: "xpath", TypeVersion: "xpath-30"}, true},
+		{"jsonpath draft", CriterionSpec{Context: "$response.body", Condition: "$", Type: "jsonpath",
+			TypeVersion: "draft-goessner-dispatch-jsonpath-00"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseCriterion(tt.spec, V11)
+			if err == nil {
+				t.Fatal("want error")
+			}
+			if errors.Is(err, ErrUnsupported) != tt.unsupported {
+				t.Errorf("Is(ErrUnsupported) = %v, err %v", !tt.unsupported, err)
+			}
+		})
+	}
+}
