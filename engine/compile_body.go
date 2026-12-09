@@ -36,16 +36,16 @@ func (c *compiler) body(l loc, rb *arazzo.RequestBody, declared []string) *body 
 // non-RFC 9535 JSONPath and Selector Object values are unsupported.
 func (c *compiler) replacement(l loc, field string, r *arazzo.PayloadReplacement, contentType string) (replacement, bool) {
 	spec := expr.ReplacementSpec{Target: string(r.Target)}
-	switch ts := r.TargetSelectorType; {
-	case ts.IsTypeProvided():
+	if isXML(contentType) {
+		c.fail(l, field, unsupported("XML payload replacements"))
+		return replacement{}, false
+	}
+	if ts := r.TargetSelectorType; ts.IsTypeProvided() {
 		spec.TargetSelectorType = string(ts.GetType())
 		if v := ts.GetVersion(); ts.GetType() == crit.CriterionTypeJsonPath && v != "" && v != crit.CriterionTypeVersionRFC9535 {
 			c.fail(l, field, unsupported(fmt.Sprintf("jsonpath %s", v)))
 			return replacement{}, false
 		}
-	case isXML(contentType):
-		c.fail(l, field, unsupported("XML payload replacements"))
-		return replacement{}, false
 	}
 	if c.ver == expr.V11 && isSelector(r.Value) {
 		c.fail(l, field+".value", unsupported("Selector Object values"))

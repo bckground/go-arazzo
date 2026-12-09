@@ -244,6 +244,22 @@ workflows:
 			finding: engine.Finding{Workflow: "w", Step: "a", Field: "requestBody.replacements[0]"},
 		},
 		{
+			name: "XML replacement with selector type",
+			src: head11 + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: addPet
+        requestBody:
+          contentType: application/xml
+          payload: <pet/>
+          replacements:
+            - {target: /pet, targetSelectorType: jsonpointer, value: y}
+`,
+			want: "XML", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "requestBody.replacements[0]"},
+		},
+		{
 			name: "selector replacement value",
 			src: head11 + `workflows:
   - workflowId: w
