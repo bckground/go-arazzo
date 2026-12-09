@@ -1,28 +1,27 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/bckground/go-arazzo/internal/expr"
 	"github.com/speakeasy-api/openapi/arazzo"
+	crit "github.com/speakeasy-api/openapi/arazzo/criterion"
 	"go.yaml.in/yaml/v3"
 )
 
 func (c *compiler) workflow(w *arazzo.Workflow) *flow {
 	l := loc{workflow: w.WorkflowID}
-	if len(w.DependsOn) > 0 {
-		c.fail(l, "dependsOn", unsupported("workflow dependsOn"))
-	}
-	if len(w.SuccessActions) > 0 {
-		c.fail(l, "successActions", unsupported("success actions"))
-	}
-	if len(w.FailureActions) > 0 {
-		c.fail(l, "failureActions", unsupported("failure actions"))
-	}
 	a := c.doc.Arazzo
 	fl := &flow{id: w.WorkflowID, sources: map[string]map[string]any{}}
+	for i, d := range w.DependsOn {
+		if id, ok := c.workflowRef(l, fmt.Sprintf("dependsOn[%d]", i), d); ok {
+			fl.deps = append(fl.deps, id)
+		}
+	}
 	for _, sd := range a.SourceDescriptions {
 		if sd != nil {
 			fl.sources[sd.Name] = map[string]any{"url": sd.URL}
@@ -42,61 +41,104 @@ func (c *compiler) workflow(w *arazzo.Workflow) *flow {
 		}
 		fl.inputs = sch
 	}
+	index := map[string]int{}
+	for _, s := range w.Steps {
+		if s != nil {
+			index[s.StepID] = len(index)
+		}
+	}
+	shared := actions{
+		success: c.successActions(l, "successActions", w.SuccessActions, index),
+		failure: c.failureActions(l, "failureActions", w.FailureActions, index),
+	}
 	inherited := c.resolveParams(w.Parameters)
 	for _, s := range w.Steps {
 		if s != nil {
-			fl.steps = append(fl.steps, c.step(l.workflow, s, inherited))
+			fl.steps = append(fl.steps, c.step(l.workflow, s, inherited, index, shared))
 		}
 	}
 	fl.outputs = c.outputs(l, w.Outputs)
 	return fl
 }
 
-func (c *compiler) step(workflowID string, s *arazzo.Step, inherited []rawParam) *step {
+// actions are a workflow's own success and failure actions.
+type actions struct{ success, failure []action }
+
+func (c *compiler) step(workflowID string, s *arazzo.Step, inherited []rawParam, index map[string]int, shared actions) *step {
 	l := loc{workflow: workflowID, step: s.StepID}
 	st := &step{id: s.StepID}
 	if len(s.DependsOn) > 0 {
 		c.fail(l, "dependsOn", unsupported("step dependsOn"))
 	}
-	if len(s.OnSuccess) > 0 {
-		c.fail(l, "onSuccess", unsupported("success actions"))
-	}
-	if len(s.OnFailure) > 0 {
-		c.fail(l, "onFailure", unsupported("failure actions"))
-	}
-	t, ok := c.target(l, s)
-	if ok {
-		st.source, st.op, st.security = t.source, t.op, t.security
-		c.use(t.source, t.security)
-	}
-	if s.Timeout != nil {
-		st.timeout = time.Duration(*s.Timeout) * time.Millisecond
-	}
-	st.params = c.params(l, c.resolveParams(s.Parameters), inherited)
-	if rb := s.RequestBody; rb != nil {
-		st.body = c.body(l, rb, t.mediaType)
+	if s.WorkflowID != nil {
+		st.workflow, _ = c.workflowRef(l, "workflowId", *s.WorkflowID)
+		if s.Timeout != nil {
+			c.fail(l, "timeout", errors.New("workflow steps cannot have a timeout"))
+		}
+		st.inputs = c.inputs(l, c.resolveParams(s.Parameters), inherited)
+	} else {
+		t, ok := c.target(l, s)
+		if ok {
+			st.source, st.op, st.security = t.source, t.op, t.security
+			c.use(t.source, t.security)
+		}
+		if s.Timeout != nil {
+			st.timeout = time.Duration(*s.Timeout) * time.Millisecond
+		}
+		st.params = c.params(l, c.resolveParams(s.Parameters), inherited)
+		if rb := s.RequestBody; rb != nil {
+			st.body = c.body(l, rb, t.mediaType)
+		}
 	}
 	for i, cr := range s.SuccessCriteria {
 		if cr == nil {
 			continue
 		}
-		spec := expr.CriterionSpec{
-			Condition:   cr.Condition,
-			Type:        string(cr.Type.GetType()),
-			TypeVersion: string(cr.Type.GetVersion()),
+		if parsed, ok := c.criterion(l, fmt.Sprintf("successCriteria[%d]", i), cr); ok {
+			st.criteria = append(st.criteria, parsed)
 		}
-		if cr.Context != nil {
-			spec.Context = cr.Context.String()
-		}
-		parsed, err := expr.ParseCriterion(spec, c.ver)
-		if err != nil {
-			c.fail(l, fmt.Sprintf("successCriteria[%d]", i), err)
-			continue
-		}
-		st.criteria = append(st.criteria, criterion{condition: cr.Condition, Criterion: parsed})
 	}
 	st.outputs = c.outputs(l, s.Outputs)
+	st.onSuccess = merge(c.successActions(l, "onSuccess", s.OnSuccess, index), shared.success)
+	st.onFailure = merge(c.failureActions(l, "onFailure", s.OnFailure, index), shared.failure)
 	return st
+}
+
+func (c *compiler) criterion(l loc, field string, cr *crit.Criterion) (criterion, bool) {
+	spec := expr.CriterionSpec{
+		Condition:   cr.Condition,
+		Type:        string(cr.Type.GetType()),
+		TypeVersion: string(cr.Type.GetVersion()),
+	}
+	if cr.Context != nil {
+		spec.Context = cr.Context.String()
+	}
+	parsed, err := expr.ParseCriterion(spec, c.ver)
+	if err != nil {
+		c.fail(l, field, err)
+		return criterion{}, false
+	}
+	return criterion{condition: cr.Condition, Criterion: parsed}, true
+}
+
+// inputs maps a workflow step's parameters to inputs by name, ignoring in:
+// own ones, then inherited ones they do not override.
+func (c *compiler) inputs(l loc, own, inherited []rawParam) []param {
+	seen := map[string]bool{}
+	var out []param
+	for _, p := range append(slices.Clone(own), inherited...) {
+		if seen[p.name] {
+			continue
+		}
+		seen[p.name] = true
+		v, err := c.value(p.value)
+		if err != nil {
+			c.fail(l, "parameters."+p.name, err)
+			continue
+		}
+		out = append(out, param{name: p.name, value: v})
+	}
+	return out
 }
 
 // rawParam is a parameter with its reusable reference resolved.
@@ -161,40 +203,6 @@ func (c *compiler) params(l loc, own, inherited []rawParam) []param {
 		out = append(out, param{name: p.name, in: p.in, value: v})
 	}
 	return out
-}
-
-func (c *compiler) body(l loc, rb *arazzo.RequestBody, declared []string) *body {
-	if len(rb.Replacements) > 0 {
-		c.fail(l, "requestBody.replacements", unsupported("payload replacements"))
-	}
-	b := &body{contentType: contentType(declared)}
-	if rb.ContentType != nil {
-		b.contentType = *rb.ContentType
-	}
-	v, err := c.value(rb.Payload)
-	if err != nil {
-		c.fail(l, "requestBody.payload", err)
-	}
-	b.payload = v
-	return b
-}
-
-// contentType picks the media type when the step omits it: the only declared
-// one; among several, application/json, else the first; none, application/json.
-func contentType(declared []string) string {
-	const json = "application/json"
-	switch {
-	case len(declared) == 1:
-		return declared[0]
-	case len(declared) == 0:
-		return json
-	}
-	for _, d := range declared {
-		if d == json {
-			return json
-		}
-	}
-	return declared[0]
 }
 
 func (c *compiler) outputs(l loc, outs arazzo.Outputs) []output {

@@ -49,25 +49,54 @@ func (noLoader) Load(url string) (any, error) {
 	return nil, fmt.Errorf("external schema reference %q", url)
 }
 
-// checkInputs normalizes inputs and validates them against the schema. Defaults are not applied.
-func (f *flow) checkInputs(inputs map[string]any) (map[string]any, error) {
+// checkInputs normalizes inputs and validates them against the schema of
+// workflow id and of each of its transitive dependencies. Defaults are not applied.
+func (w *Workflow) checkInputs(id string, inputs map[string]any) (map[string]any, error) {
 	n, err := expr.Normalize(inputs)
 	if err != nil {
-		return nil, &InputError{Workflow: f.id, Message: err.Error()}
+		return nil, &InputError{Workflow: id, Message: err.Error()}
 	}
 	in := n.(map[string]any)
-	if f.inputs == nil {
-		return in, nil
-	}
-	err = f.inputs.Validate(any(in))
-	var ve *jsonschema.ValidationError
-	if errors.As(err, &ve) {
-		return nil, &InputError{Workflow: f.id, Message: describe(ve)}
-	}
-	if err != nil {
-		return nil, &InputError{Workflow: f.id, Message: err.Error()}
+	for _, dep := range w.closure(id) {
+		if err := w.flows[dep].validate(in); err != nil {
+			return nil, err
+		}
 	}
 	return in, nil
+}
+
+// closure lists id and its transitive dependencies, depth first in list order, each once.
+func (w *Workflow) closure(id string) []string {
+	seen := map[string]bool{}
+	var out []string
+	var walk func(string)
+	walk = func(id string) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		out = append(out, id)
+		for _, d := range w.flows[id].deps {
+			walk(d)
+		}
+	}
+	walk(id)
+	return out
+}
+
+func (f *flow) validate(in map[string]any) error {
+	if f.inputs == nil {
+		return nil
+	}
+	err := f.inputs.Validate(any(in))
+	var ve *jsonschema.ValidationError
+	if errors.As(err, &ve) {
+		return &InputError{Workflow: f.id, Message: describe(ve)}
+	}
+	if err != nil {
+		return &InputError{Workflow: f.id, Message: err.Error()}
+	}
+	return nil
 }
 
 // describe lists the leaf errors of ve, sorted, so the text is deterministic.

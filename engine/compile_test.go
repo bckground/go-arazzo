@@ -76,19 +76,6 @@ func TestCompileErrors(t *testing.T) {
 			finding:  engine.Finding{Workflow: "other"},
 		},
 		{
-			name: "workflow step",
-			src: head10 + `workflows:
-  - workflowId: w
-    steps:
-      - {stepId: a, workflowId: v}
-  - workflowId: v
-    steps:
-      - {stepId: b, operationId: loginUser}
-`,
-			want: "workflow steps", unsupported: true,
-			finding: engine.Finding{Workflow: "w", Step: "a", Field: "workflowId"},
-		},
-		{
 			name: "asyncapi step",
 			src: `arazzo: 1.1.0
 info: {title: t, version: "1"}
@@ -103,60 +90,6 @@ workflows:
 			finding: engine.Finding{Workflow: "w", Step: "a", Field: "action"},
 		},
 		{
-			name: "step success action",
-			src: head10 + `workflows:
-  - workflowId: w
-    steps:
-      - stepId: a
-        operationId: loginUser
-        onSuccess:
-          - {name: done, type: end}
-`,
-			want: "actions", unsupported: true,
-			finding: engine.Finding{Workflow: "w", Step: "a", Field: "onSuccess"},
-		},
-		{
-			name: "step failure action",
-			src: head10 + `workflows:
-  - workflowId: w
-    steps:
-      - stepId: a
-        operationId: loginUser
-        onFailure:
-          - {name: stop, type: end}
-`,
-			want: "actions", unsupported: true,
-			finding: engine.Finding{Workflow: "w", Step: "a", Field: "onFailure"},
-		},
-		{
-			name: "workflow actions",
-			src: head10 + `workflows:
-  - workflowId: w
-    successActions:
-      - {name: done, type: end}
-    failureActions:
-      - {name: stop, type: end}
-    steps:
-      - {stepId: a, operationId: loginUser}
-`,
-			want: "actions", unsupported: true,
-			finding: engine.Finding{Workflow: "w", Field: "failureActions"},
-		},
-		{
-			name: "workflow dependsOn",
-			src: head10 + `workflows:
-  - workflowId: w
-    dependsOn: [v]
-    steps:
-      - {stepId: a, operationId: loginUser}
-  - workflowId: v
-    steps:
-      - {stepId: b, operationId: loginUser}
-`,
-			want: "dependsOn", unsupported: true,
-			finding: engine.Finding{Workflow: "w", Field: "dependsOn"},
-		},
-		{
 			name: "step dependsOn",
 			src: head11 + `workflows:
   - workflowId: w
@@ -168,8 +101,120 @@ workflows:
 			finding: engine.Finding{Workflow: "w", Step: "b", Field: "dependsOn"},
 		},
 		{
-			name: "payload replacements",
+			name: "workflow in another document",
+			src: head10 + `  - {name: remote, url: ./remote.arazzo.yaml, type: arazzo}
+workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, workflowId: $sourceDescriptions.remote.remote}
+`,
+			want: "other Arazzo documents", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "workflowId"},
+		},
+		{
+			name: "dependsOn in another document",
+			src: head10 + `  - {name: remote, url: ./remote.arazzo.yaml, type: arazzo}
+workflows:
+  - workflowId: w
+    dependsOn: [$sourceDescriptions.remote.remote]
+    steps:
+      - {stepId: a, operationId: $sourceDescriptions.petstore.loginUser}
+`,
+			want: "other Arazzo documents", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Field: "dependsOn[0]"},
+		},
+		{
+			name: "dependsOn cycle",
 			src: head10 + `workflows:
+  - workflowId: w
+    dependsOn: [v]
+    steps:
+      - {stepId: a, operationId: loginUser}
+  - workflowId: v
+    dependsOn: [u]
+    steps:
+      - {stepId: b, operationId: loginUser}
+  - workflowId: u
+    dependsOn: [v]
+    steps:
+      - {stepId: c, operationId: loginUser}
+`,
+			want:    "cycle",
+			finding: engine.Finding{Workflow: "v", Field: "dependsOn"},
+		},
+		{
+			name: "workflow step timeout",
+			src: head11 + `workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, workflowId: v, timeout: 100}
+  - workflowId: v
+    steps:
+      - {stepId: b, operationId: loginUser}
+`,
+			want:    "timeout",
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "timeout"},
+		},
+		{
+			name: "action parameters",
+			src: head11 + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: loginUser
+        onSuccess:
+          - name: jump
+            type: goto
+            workflowId: v
+            parameters:
+              - {name: x, value: 1}
+  - workflowId: v
+    inputs: {type: object, properties: {x: {type: integer}}}
+    steps:
+      - {stepId: b, operationId: loginUser}
+`,
+			want: "action parameters", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "onSuccess[0].parameters"},
+		},
+		{
+			name: "workflow action parameters",
+			src: head11 + `workflows:
+  - workflowId: w
+    failureActions:
+      - name: jump
+        type: retry
+        workflowId: v
+        parameters:
+          - {name: x, value: 1}
+    steps:
+      - {stepId: a, operationId: loginUser}
+  - workflowId: v
+    inputs: {type: object, properties: {x: {type: integer}}}
+    steps:
+      - {stepId: b, operationId: loginUser}
+`,
+			want: "action parameters", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Field: "failureActions[0].parameters"},
+		},
+		{
+			name: "action criterion",
+			src: head10 + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: loginUser
+        onFailure:
+          - name: stop
+            type: end
+            criteria:
+              - {context: $response.body, condition: /a, type: xpath}
+`,
+			want: "xpath", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "onFailure[0].criteria[0]"},
+		},
+		{
+			name: "xpath replacement target",
+			src: head11 + `workflows:
   - workflowId: w
     steps:
       - stepId: a
@@ -177,10 +222,43 @@ workflows:
         requestBody:
           payload: {name: x}
           replacements:
-            - {target: /name, value: y}
+            - {target: /name, targetSelectorType: xpath, value: y}
 `,
-			want: "replacements", unsupported: true,
-			finding: engine.Finding{Workflow: "w", Step: "a", Field: "requestBody.replacements"},
+			want: "xpath", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "requestBody.replacements[0]"},
+		},
+		{
+			name: "XML replacement",
+			src: head10 + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: addPet
+        requestBody:
+          contentType: application/xml
+          payload: <pet/>
+          replacements:
+            - {target: /pet, value: y}
+`,
+			want: "XML", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "requestBody.replacements[0]"},
+		},
+		{
+			name: "selector replacement value",
+			src: head11 + `workflows:
+  - workflowId: w
+    inputs: {type: object, properties: {pet: {type: object}}}
+    steps:
+      - stepId: a
+        operationId: addPet
+        requestBody:
+          payload: {name: x}
+          replacements:
+            - target: /name
+              value: {context: $inputs.pet, selector: $.name, type: jsonpath}
+`,
+			want: "Selector", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "requestBody.replacements[0].value"},
 		},
 		{
 			name: "xpath criterion",
@@ -313,9 +391,30 @@ func TestCompileIgnoresUnreachableWorkflows(t *testing.T) {
       - {stepId: a, operationId: loginUser}
   - workflowId: v
     steps:
-      - {stepId: b, workflowId: w}
+      - stepId: b
+        operationId: loginUser
+        successCriteria:
+          - {context: $response.body, condition: /a, type: xpath}
+        onSuccess:
+          - {name: jump, type: goto, workflowId: w}
 `)
 	compile(t, doc, "w")
+}
+
+func TestRequirementsClosure(t *testing.T) {
+	w := compile(t, loadDoc(t, "requirements.arazzo.yaml"), "root")
+	var got []string
+	for _, r := range w.Requirements() {
+		got = append(got, r.Source)
+	}
+	if want := []string{"extra", "petstore", "store"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("requirement sources = %v, want %v", got, want)
+	}
+	petstore := w.Requirements()[1]
+	if len(petstore.Security) != 2 || petstore.Security[1].Key != "petstore_auth" ||
+		!reflect.DeepEqual(petstore.Security[1].Scopes, []string{"read:pets", "write:pets"}) {
+		t.Errorf("petstore security = %+v, want schemes from dep and goto target", petstore.Security)
+	}
 }
 
 func TestRequirements(t *testing.T) {

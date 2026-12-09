@@ -1,0 +1,143 @@
+package engine
+
+import (
+	"fmt"
+	"slices"
+)
+
+// returnKind says how a frame's outcome reaches the frame below it.
+type returnKind string
+
+const (
+	returnNone       returnKind = ""           // root frame
+	returnStep       returnKind = "step"       // settles the caller's active step
+	returnDetour     returnKind = "detour"     // resumes the caller's retry
+	returnDependency returnKind = "dependency" // lets the dependent proceed
+)
+
+// frame is one running workflow.
+type frame struct {
+	Workflow string                    `json:"workflow"`
+	Inputs   map[string]any            `json:"inputs"`
+	Return   returnKind                `json:"return,omitempty"`
+	Replaced []replaced                `json:"replaced,omitempty"` // workflows this frame replaced by tail call, in order
+	Deps     int                       `json:"deps"`               // dependencies handled so far
+	Step     int                       `json:"step"`               // index of the current step
+	Attempt  int                       `json:"attempt"`            // attempt of the current step activation
+	Retries  map[string]int            `json:"retries,omitempty"`  // retries taken in this activation, by action name
+	Detour   *detour                   `json:"detour,omitempty"`   // retry detour due or running
+	Outputs  map[string]map[string]any `json:"outputs"`            // step outputs by step ID
+}
+
+// replaced is a workflow that ended by tail call, recorded as completed when the chain succeeds.
+type replaced struct {
+	Workflow string         `json:"workflow"`
+	Inputs   map[string]any `json:"inputs"`
+}
+
+// detour is a retry's target: a step index, or a workflow when Workflow is set.
+type detour struct {
+	Step     int    `json:"step"`
+	Workflow string `json:"workflow,omitempty"`
+	Running  bool   `json:"running"`
+}
+
+// stepDetour reports whether a step detour is running.
+func (f *frame) stepDetour() bool {
+	return f.Detour != nil && f.Detour.Running && f.Detour.Workflow == ""
+}
+
+// active is the index of the step whose result is awaited.
+func (f *frame) active() int {
+	if f.stepDetour() {
+		return f.Detour.Step
+	}
+	return f.Step
+}
+
+// moveTo starts a new activation of step i.
+func (f *frame) moveTo(i int) {
+	f.Step, f.Attempt, f.Retries, f.Detour = i, 1, nil, nil
+}
+
+func (m *Machine) push(id string, in map[string]any, ret returnKind) {
+	m.st.Frames = append(m.st.Frames, frame{
+		Workflow: id, Inputs: in, Return: ret, Attempt: 1, Outputs: map[string]map[string]any{},
+	})
+}
+
+func (m *Machine) pop() frame {
+	f := m.st.Frames[len(m.st.Frames)-1]
+	m.st.Frames = m.st.Frames[:len(m.st.Frames)-1]
+	return f
+}
+
+// enter pushes workflow id with empty inputs; invalid inputs fail the current workflow.
+func (m *Machine) enter(f *frame, s *step, id string, ret returnKind) {
+	in, err := m.wf.checkInputs(id, map[string]any{})
+	if err != nil {
+		m.fail(Failure{Workflow: f.Workflow, Step: s.id, Kind: FailureInput, Message: err.Error()})
+		return
+	}
+	m.push(id, in, ret)
+}
+
+// tailCall replaces the top frame with workflow id, run with empty inputs.
+func (m *Machine) tailCall(f *frame, s *step, id string) {
+	in, err := m.wf.checkInputs(id, map[string]any{})
+	if err != nil {
+		m.fail(Failure{Workflow: f.Workflow, Step: s.id, Kind: FailureInput, Message: err.Error()})
+		return
+	}
+	rep := append(slices.Clone(f.Replaced), replaced{Workflow: f.Workflow, Inputs: f.Inputs})
+	*f = frame{Workflow: id, Inputs: in, Return: f.Return, Replaced: rep, Attempt: 1, Outputs: map[string]map[string]any{}}
+}
+
+// succeed ends the top frame's workflow successfully.
+func (m *Machine) succeed() {
+	f, fl := m.top()
+	outs := evalOutputs(fl.outputs, m.scope(f, fl))
+	for _, r := range f.Replaced {
+		m.st.Completed[r.Workflow] = run{Inputs: r.Inputs, Outputs: outs}
+	}
+	m.st.Completed[f.Workflow] = run{Inputs: f.Inputs, Outputs: outs}
+	done := m.pop()
+	if len(m.st.Frames) == 0 {
+		m.st.Outcome = &Outcome{Outputs: outs}
+		return
+	}
+	p, pfl := m.top()
+	switch done.Return {
+	case returnStep:
+		sc := m.scope(p, pfl)
+		sc.Outputs = outs
+		m.settle(stepResult{sc: sc})
+	case returnDetour:
+		p.Detour = nil
+	}
+}
+
+// fail ends the top frame's workflow with failure.
+func (m *Machine) fail(failure Failure) {
+	done := m.pop()
+	if len(m.st.Frames) == 0 {
+		m.st.Outcome = &Outcome{Failure: &failure}
+		return
+	}
+	p, pfl := m.top()
+	switch done.Return {
+	case returnStep:
+		m.settle(stepResult{fail: &stepFailure{FailureSubworkflow, failureText(failure)}, sc: m.scope(p, pfl)})
+	case returnDetour:
+		m.fail(Failure{Workflow: p.Workflow, Step: pfl.steps[p.Step].id, Kind: FailureDetour, Message: "detour " + failureText(failure)})
+	case returnDependency:
+		m.fail(Failure{Workflow: p.Workflow, Kind: FailureDependency, Message: "dependency " + failureText(failure)})
+	}
+}
+
+func failureText(f Failure) string {
+	if f.Step == "" {
+		return fmt.Sprintf("workflow %q failed (%s): %s", f.Workflow, f.Kind, f.Message)
+	}
+	return fmt.Sprintf("workflow %q step %q failed (%s): %s", f.Workflow, f.Step, f.Kind, f.Message)
+}

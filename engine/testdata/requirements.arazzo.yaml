@@ -1,0 +1,56 @@
+arazzo: 1.0.1
+info:
+  title: Requirements closure
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+  - name: store
+    url: ./store.openapi.yaml
+    type: openapi
+  - name: extra
+    url: ./petstore.openapi.yaml
+    type: openapi
+  - name: unused
+    url: ./petstore.openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: root
+    dependsOn: [dep]
+    steps:
+      - stepId: login
+        operationId: $sourceDescriptions.petstore.loginUser
+        onSuccess:
+          - name: jump
+            type: goto
+            workflowId: target
+            criteria:
+              - condition: $statusCode == 201
+        onFailure:
+          - name: again
+            type: retry
+            workflowId: detour
+      - stepId: sub
+        workflowId: child
+  - workflowId: dep
+    steps:
+      - stepId: find
+        operationId: $sourceDescriptions.petstore.findPetsByStatus
+        parameters: [{name: status, in: query, value: sold}]
+  - workflowId: child
+    steps:
+      - stepId: order
+        operationId: $sourceDescriptions.store.getOrder
+        parameters: [{name: id, in: path, value: o1}]
+  - workflowId: target
+    steps:
+      - {stepId: add, operationId: $sourceDescriptions.petstore.addPet}
+  - workflowId: detour
+    steps:
+      - {stepId: get, operationId: $sourceDescriptions.extra.loginUser}
+  - workflowId: unreachable
+    steps:
+      - stepId: u
+        operationId: $sourceDescriptions.unused.getPetById
+        parameters: [{name: petId, in: path, value: 1}]

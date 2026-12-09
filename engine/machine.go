@@ -15,25 +15,34 @@ type Machine struct {
 
 // machineState is all a machine knows: plain, JSON-serializable data.
 type machineState struct {
-	NextSeq int      `json:"nextSeq"`
-	Frames  []frame  `json:"frames"`
-	Pending []Call   `json:"pending"`
-	Outcome *Outcome `json:"outcome,omitempty"`
+	NextSeq   int            `json:"nextSeq"`
+	Frames    []frame        `json:"frames"`
+	Pending   []effect       `json:"pending"`
+	Completed map[string]run `json:"completed"` // most recent successful run per workflow ID
+	Outcome   *Outcome       `json:"outcome,omitempty"`
 }
 
-// frame is one running workflow.
-type frame struct {
-	Workflow string                    `json:"workflow"`
-	Inputs   map[string]any            `json:"inputs"`
-	Step     int                       `json:"step"`    // index of the current step
-	Outputs  map[string]map[string]any `json:"outputs"` // step outputs by step ID
+// effect is one pending effect: exactly one field is set.
+type effect struct {
+	Call  *Call  `json:"call,omitempty"`
+	Sleep *Sleep `json:"sleep,omitempty"`
+}
+
+// run is a completed workflow run, read by $workflows.
+type run struct {
+	Inputs  map[string]any `json:"inputs"`
+	Outputs map[string]any `json:"outputs"`
 }
 
 // Pending returns the unanswered effects, by Seq. The caller owns the result.
 func (m *Machine) Pending() []Effect {
 	out := make([]Effect, len(m.st.Pending))
-	for i, c := range m.st.Pending {
-		out[i] = cloneCall(c)
+	for i, e := range m.st.Pending {
+		if e.Call != nil {
+			out[i] = cloneCall(*e.Call)
+		} else {
+			out[i] = *e.Sleep
+		}
 	}
 	return out
 }
@@ -56,20 +65,26 @@ func (m *Machine) Outcome() (Outcome, bool) {
 
 // Deliver answers the pending Call seq and advances as far as possible.
 func (m *Machine) Deliver(seq int, r Result) error {
-	i := slices.IndexFunc(m.st.Pending, func(c Call) bool { return c.Seq == seq })
+	i := slices.IndexFunc(m.st.Pending, func(e effect) bool { return e.Call != nil && e.Call.Seq == seq })
 	if i < 0 {
 		return fmt.Errorf("%w: %d", ErrStaleEffect, seq)
 	}
-	call := m.st.Pending[i]
+	call := *m.st.Pending[i].Call
 	m.st.Pending = slices.Delete(m.st.Pending, i, i+1)
 	m.complete(call, r)
 	m.advance()
 	return nil
 }
 
-// Wake answers a pending Sleep. No step emits one, so every seq is stale.
+// Wake answers the pending Sleep seq and advances as far as possible.
 func (m *Machine) Wake(seq int) error {
-	return fmt.Errorf("%w: %d", ErrStaleEffect, seq)
+	i := slices.IndexFunc(m.st.Pending, func(e effect) bool { return e.Sleep != nil && e.Sleep.Seq == seq })
+	if i < 0 {
+		return fmt.Errorf("%w: %d", ErrStaleEffect, seq)
+	}
+	m.st.Pending = slices.Delete(m.st.Pending, i, i+1)
+	m.advance()
+	return nil
 }
 
 func (m *Machine) top() (*frame, *flow) {
@@ -77,50 +92,89 @@ func (m *Machine) top() (*frame, *flow) {
 	return f, m.wf.flows[f.Workflow]
 }
 
-// advance emits the current step's call, or finishes after the last step.
-func (m *Machine) advance() {
-	if m.st.Outcome != nil || len(m.st.Pending) > 0 {
-		return
-	}
-	f, fl := m.top()
-	if f.Step < len(fl.steps) {
-		m.st.Pending = append(m.st.Pending, m.call(f, fl, fl.steps[f.Step]))
-		return
-	}
-	m.st.Outcome = &Outcome{Outputs: evalOutputs(fl.outputs, scope(f, fl))}
+func (m *Machine) seq() int {
+	s := m.st.NextSeq
+	m.st.NextSeq++
+	return s
 }
 
-// complete applies the result of the current step's call.
-func (m *Machine) complete(call Call, r Result) {
-	f, fl := m.top()
-	s := fl.steps[f.Step]
-	if r.Err != "" {
-		m.fail(f, s, FailureCall, r.Err)
+// advance runs the top frame until an effect is pending or the machine finishes:
+// dependencies first, then a due detour, then the current step.
+func (m *Machine) advance() {
+	for m.st.Outcome == nil && len(m.st.Pending) == 0 {
+		f, fl := m.top()
+		switch {
+		case f.Deps < len(fl.deps):
+			dep := fl.deps[f.Deps]
+			f.Deps++
+			if _, done := m.st.Completed[dep]; !done {
+				m.push(dep, f.Inputs, returnDependency)
+			}
+		case f.Detour != nil && !f.Detour.Running:
+			f.Detour.Running = true
+			if f.Detour.Workflow == "" {
+				m.begin(f, fl, fl.steps[f.Detour.Step], 1)
+			} else {
+				m.enter(f, fl.steps[f.Step], f.Detour.Workflow, returnDetour)
+			}
+		case f.Step >= len(fl.steps):
+			m.succeed()
+		default:
+			m.begin(f, fl, fl.steps[f.Step], f.Attempt)
+		}
+	}
+}
+
+// begin starts an attempt of step s: emits its call, or enters its workflow.
+func (m *Machine) begin(f *frame, fl *flow, s *step, attempt int) {
+	sc := m.scope(f, fl)
+	if s.workflow == "" {
+		call, err := m.call(sc, fl, s, attempt)
+		if err != nil {
+			m.settle(stepResult{fail: err, sc: sc})
+			return
+		}
+		m.st.Pending = append(m.st.Pending, effect{Call: &call})
 		return
 	}
-	sc := scope(f, fl)
+	inputs := map[string]any{}
+	for _, p := range s.inputs {
+		if v := p.value.Eval(sc); v != nil {
+			inputs[p.name] = v
+		}
+	}
+	in, err := m.wf.checkInputs(s.workflow, inputs)
+	if err != nil {
+		m.settle(stepResult{fail: &stepFailure{FailureInput, err.Error()}, sc: sc})
+		return
+	}
+	m.push(s.workflow, in, returnStep)
+}
+
+// complete settles the active step with the result of its call.
+func (m *Machine) complete(call Call, r Result) {
+	f, fl := m.top()
+	sc := m.scope(f, fl)
+	if r.Err != "" {
+		m.settle(stepResult{fail: &stepFailure{FailureCall, r.Err}, sc: sc})
+		return
+	}
 	status := r.Status
 	sc.StatusCode = &status
 	sc.URL = r.URL
 	sc.Method = call.Operation.Method
 	sc.Request = request(call)
 	sc.Response = &expr.Message{Header: r.Headers, Body: expr.DecodeBody(r.ContentType, r.Body)}
-	for _, c := range s.criteria {
-		if !c.Eval(sc) {
-			m.fail(f, s, FailureCriteria, fmt.Sprintf("success criterion %q failed", c.condition))
-			return
-		}
+	m.settle(stepResult{sc: sc, headers: r.Headers})
+}
+
+// scope is the expression scope of frame f.
+func (m *Machine) scope(f *frame, fl *flow) *expr.Scope {
+	wfs := make(map[string]expr.WorkflowIO, len(m.st.Completed))
+	for id, r := range m.st.Completed {
+		wfs[id] = expr.WorkflowIO{Inputs: r.Inputs, Outputs: r.Outputs}
 	}
-	f.Outputs[s.id] = evalOutputs(s.outputs, sc)
-	f.Step++
-}
-
-func (m *Machine) fail(f *frame, s *step, kind FailureKind, msg string) {
-	m.st.Outcome = &Outcome{Failure: &Failure{Workflow: f.Workflow, Step: s.id, Kind: kind, Message: msg}}
-}
-
-func scope(f *frame, fl *flow) *expr.Scope {
-	return &expr.Scope{Inputs: f.Inputs, Steps: f.Outputs, Sources: fl.sources, Self: fl.self}
+	return &expr.Scope{Inputs: f.Inputs, Steps: f.Outputs, Workflows: wfs, Sources: fl.sources, Self: fl.self}
 }
 
 // evalOutputs evaluates outputs in order; each sees the earlier ones as $outputs.

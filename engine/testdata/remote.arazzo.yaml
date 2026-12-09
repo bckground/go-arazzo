@@ -1,0 +1,12 @@
+arazzo: 1.0.1
+info:
+  title: Remote
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: remote
+    steps:
+      - {stepId: r, operationId: loginUser}

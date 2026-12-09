@@ -25,8 +25,6 @@ type target struct {
 // target resolves the step's operationId or operationPath. ok is false after a finding.
 func (c *compiler) target(l loc, s *arazzo.Step) (target, bool) {
 	switch {
-	case s.WorkflowID != nil:
-		c.fail(l, "workflowId", unsupported("workflow steps"))
 	case s.ChannelPath != nil:
 		c.fail(l, "channelPath", unsupported("AsyncAPI steps"))
 	case s.Action != nil:

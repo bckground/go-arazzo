@@ -2,35 +2,42 @@ package engine
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 
 	"github.com/bckground/go-arazzo/internal/expr"
 )
 
-// call builds the Call for step s. Parameters that evaluate to null are omitted.
-func (m *Machine) call(f *frame, fl *flow, s *step) Call {
-	sc := scope(f, fl)
+// call builds the Call for an attempt of step s. Parameters that evaluate to
+// null are omitted. A failing payload replacement fails the step instead.
+func (m *Machine) call(sc *expr.Scope, fl *flow, s *step, attempt int) (Call, *stepFailure) {
 	c := Call{
-		Seq:       m.st.NextSeq,
 		Workflow:  fl.id,
 		Step:      s.id,
-		Attempt:   1,
+		Attempt:   attempt,
 		Source:    s.source,
 		Kind:      KindHTTP,
 		Operation: s.op,
 		Timeout:   s.timeout,
 		Security:  cloneSecurity(s.security),
 	}
-	m.st.NextSeq++
 	for _, p := range s.params {
 		if v := p.value.Eval(sc); v != nil {
 			c.Parameters = append(c.Parameters, Parameter{Name: p.name, In: p.in, Value: v})
 		}
 	}
 	if s.body != nil {
-		c.Body = &Body{ContentType: s.body.contentType, Payload: s.body.payload.Eval(sc)}
+		payload := s.body.payload.Eval(sc)
+		for _, r := range s.body.replacements {
+			var err error
+			if payload, err = r.Apply(payload, sc); err != nil {
+				return Call{}, &stepFailure{FailureCall, fmt.Sprintf("payload replacement %q: %v", r.target, err)}
+			}
+		}
+		c.Body = &Body{ContentType: s.body.contentType, Payload: payload}
 	}
-	return c
+	c.Seq = m.seq()
+	return c, nil
 }
 
 // request exposes a built Call as $request.

@@ -234,3 +234,60 @@ func TestWorkflowConcurrentUse(t *testing.T) {
 		}
 	}
 }
+
+func retryExecutable(t *testing.T, retryAfter string, client engine.Client) *engine.Executable {
+	t.Helper()
+	doc := inlineDoc(t, head10+`workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: loginUser
+        successCriteria:
+          - condition: $statusCode == 200
+        onFailure:
+          - {name: again, type: retry, retryAfter: `+retryAfter+`}
+`)
+	e, err := compile(t, doc, "w").Bind(engine.Clients{"petstore": client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func TestRunSleep(t *testing.T) {
+	client := newScriptClient(reply{res: jsonResult(503, `{}`)}, reply{res: jsonResult(200, `{}`)})
+	begin := time.Now()
+	if _, err := retryExecutable(t, "0.02", client).Run(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(begin); elapsed < 20*time.Millisecond {
+		t.Errorf("Run took %v, want at least the 20ms delay", elapsed)
+	}
+	calls := client.recorded()
+	if len(calls) != 2 || calls[0].Attempt != 1 || calls[1].Attempt != 2 || calls[1].Seq != 3 {
+		t.Errorf("calls = %+v", calls)
+	}
+}
+
+func TestRunCancelledDuringSleep(t *testing.T) {
+	client := newScriptClient(reply{res: jsonResult(503, `{}`)})
+	client.started = make(chan engine.Call, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		<-client.started
+		time.Sleep(20 * time.Millisecond)
+		cancel()
+	}()
+	begin := time.Now()
+	_, err := retryExecutable(t, "30", client).Run(ctx, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	if elapsed := time.Since(begin); elapsed > 5*time.Second {
+		t.Errorf("Run took %v", elapsed)
+	}
+	if n := len(client.recorded()); n != 1 {
+		t.Errorf("%d calls, want 1", n)
+	}
+}

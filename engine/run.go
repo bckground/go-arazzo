@@ -13,10 +13,12 @@ type Executable struct {
 	clients Clients
 }
 
-type callDone struct {
-	seq int
-	res Result
-	err error
+// done is a finished effect: a call's result, or a sleep that elapsed.
+type done struct {
+	seq   int
+	res   Result
+	err   error
+	woken bool
 }
 
 // Run executes the workflow and returns its outputs. A workflow failure is a
@@ -28,10 +30,16 @@ func (e *Executable) Run(ctx context.Context, inputs map[string]any) (map[string
 	if err != nil {
 		return nil, err
 	}
-	done := make(chan callDone)
+	finished := make(chan done)
 	stop := make(chan struct{})
 	running := map[int]context.CancelFunc{}
 	var wg sync.WaitGroup
+	report := func(d done) {
+		select {
+		case finished <- d:
+		case <-stop:
+		}
+	}
 	defer func() {
 		for _, cancel := range running {
 			cancel()
@@ -52,33 +60,50 @@ func (e *Executable) Run(ctx context.Context, inputs map[string]any) (map[string
 		pending := m.Pending()
 		cancelLeft(running, pending)
 		for _, eff := range pending {
-			call, ok := eff.(Call)
-			if !ok || running[call.Seq] != nil {
+			if running[eff.Sequence()] != nil {
 				continue
 			}
-			cctx, cancel := callContext(ctx, call.Timeout)
-			running[call.Seq] = cancel
-			wg.Go(func() {
-				res, err := e.clients.Do(cctx, call)
-				if err == nil && errors.Is(cctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-					err = context.DeadlineExceeded // expired calls fail even if the client answered
-				}
-				select {
-				case done <- callDone{seq: call.Seq, res: res, err: err}:
-				case <-stop:
-				}
-			})
+			switch eff := eff.(type) {
+			case Call:
+				cctx, cancel := callContext(ctx, eff.Timeout)
+				running[eff.Seq] = cancel
+				wg.Go(func() {
+					res, err := e.clients.Do(cctx, eff)
+					if err == nil && errors.Is(cctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+						err = context.DeadlineExceeded // expired calls fail even if the client answered
+					}
+					report(done{seq: eff.Seq, res: res, err: err})
+				})
+			case Sleep:
+				sctx, cancel := context.WithCancel(ctx)
+				running[eff.Seq] = cancel
+				wg.Go(func() {
+					t := time.NewTimer(eff.Duration)
+					defer t.Stop()
+					select {
+					case <-t.C:
+						report(done{seq: eff.Seq, woken: true})
+					case <-sctx.Done():
+					}
+				})
+			}
 		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case d := <-done:
+		case d := <-finished:
 			cancel, ok := running[d.seq]
 			if !ok {
 				continue // cancelled earlier
 			}
 			cancel()
 			delete(running, d.seq)
+			if d.woken {
+				if err := m.Wake(d.seq); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			if d.err != nil {
 				if ctx.Err() != nil {
 					return nil, ctx.Err()

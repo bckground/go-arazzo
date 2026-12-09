@@ -20,23 +20,28 @@ type Workflow struct {
 type flow struct {
 	id      string
 	inputs  *jsonschema.Schema // nil: any inputs
+	deps    []string           // dependsOn, in order
 	steps   []*step
 	outputs []output
 	sources map[string]map[string]any // $sourceDescriptions.<name>.<field>
 	self    string
 }
 
-// step is one compiled operation step.
+// step is one compiled step: an operation step, or a workflow step when workflow is set.
 type step struct {
-	id       string
-	source   string
-	op       Operation
-	params   []param
-	body     *body
-	timeout  time.Duration
-	security []SecurityRequirement
-	criteria []criterion
-	outputs  []output
+	id        string
+	workflow  string  // workflow steps: the target workflow
+	inputs    []param // workflow steps: input name and value
+	onSuccess []action
+	onFailure []action
+	source    string
+	op        Operation
+	params    []param
+	body      *body
+	timeout   time.Duration
+	security  []SecurityRequirement
+	criteria  []criterion
+	outputs   []output
 }
 
 type param struct {
@@ -45,8 +50,34 @@ type param struct {
 }
 
 type body struct {
-	contentType string
-	payload     expr.Value
+	contentType  string
+	payload      expr.Value
+	replacements []replacement
+}
+
+type replacement struct {
+	target string // for failure messages
+	expr.Replacement
+}
+
+// actionKind is end, goto or retry.
+type actionKind string
+
+const (
+	actionEnd   actionKind = "end"
+	actionGoto  actionKind = "goto"
+	actionRetry actionKind = "retry"
+)
+
+// action is a success or failure action. step is the target step index, or -1.
+type action struct {
+	name       string
+	kind       actionKind
+	step       int
+	workflow   string
+	retryAfter time.Duration
+	retryLimit int
+	criteria   []criterion
 }
 
 type criterion struct {
@@ -71,15 +102,12 @@ func (w *Workflow) Requirements() []Requirement {
 
 // Start validates inputs and returns a machine positioned at its first effect.
 func (w *Workflow) Start(inputs map[string]any) (*Machine, error) {
-	fl := w.flows[w.root]
-	in, err := fl.checkInputs(inputs)
+	in, err := w.checkInputs(w.root, inputs)
 	if err != nil {
 		return nil, err
 	}
-	m := &Machine{wf: w, st: machineState{
-		NextSeq: 1,
-		Frames:  []frame{{Workflow: fl.id, Inputs: in, Outputs: map[string]map[string]any{}}},
-	}}
+	m := &Machine{wf: w, st: machineState{NextSeq: 1, Completed: map[string]run{}}}
+	m.push(w.root, in, returnNone)
 	m.advance()
 	return m, nil
 }

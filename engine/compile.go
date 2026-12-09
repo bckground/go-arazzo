@@ -9,10 +9,12 @@ import (
 	"strings"
 
 	"github.com/bckground/go-arazzo/internal/expr"
+	"github.com/speakeasy-api/openapi/expression"
 	"github.com/speakeasy-api/openapi/validation"
 )
 
-// Compile analyses the named workflow of doc.Arazzo. The result is immutable and safe for concurrent use.
+// Compile analyses the named workflow of doc.Arazzo and every workflow it can
+// reach. The result is immutable and safe for concurrent use.
 func Compile(ctx context.Context, doc Document, workflowID string, cfg Config) (*Workflow, error) {
 	if cfg.MaxRetryDelay <= 0 {
 		return nil, &ConfigError{Field: "MaxRetryDelay", Message: "must be greater than zero"}
@@ -23,16 +25,22 @@ func Compile(ctx context.Context, doc Document, workflowID string, cfg Config) (
 	if fs := validate(ctx, doc); len(fs) > 0 {
 		return nil, &CompileError{Findings: fs}
 	}
-	w := doc.Arazzo.Workflows.Find(workflowID)
-	if w == nil {
+	if doc.Arazzo.Workflows.Find(workflowID) == nil {
 		return nil, &CompileError{Findings: []Finding{{Workflow: workflowID, Message: "workflow not found"}}}
 	}
-	c := &compiler{doc: doc, ver: version(doc.Arazzo.Arazzo), used: map[string]map[string]SecurityScheme{}}
-	fl := c.workflow(w)
+	c := &compiler{
+		doc: doc, ver: version(doc.Arazzo.Arazzo), used: map[string]map[string]SecurityScheme{},
+		flows: map[string]*flow{}, queue: []string{workflowID},
+	}
+	for i := 0; i < len(c.queue); i++ {
+		id := c.queue[i]
+		c.flows[id] = c.workflow(doc.Arazzo.Workflows.Find(id))
+	}
+	c.cycles()
 	if len(c.findings) > 0 {
 		return nil, &CompileError{Findings: c.findings}
 	}
-	return &Workflow{cfg: cfg, root: workflowID, flows: map[string]*flow{workflowID: fl}, reqs: c.requirements()}, nil
+	return &Workflow{cfg: cfg, root: workflowID, flows: c.flows, reqs: c.requirements()}, nil
 }
 
 // validate runs the library's validation. Only error-severity findings count.
@@ -62,12 +70,15 @@ func version(v string) expr.Version {
 	return expr.V11
 }
 
-// compiler accumulates findings and the security schemes each source description needs.
+// compiler accumulates findings, the security schemes each source description
+// needs, and the reachable workflows.
 type compiler struct {
 	doc      Document
 	ver      expr.Version
 	findings []Finding
 	used     map[string]map[string]SecurityScheme // source -> scheme key -> scheme
+	flows    map[string]*flow
+	queue    []string // reachable workflow IDs, in discovery order
 }
 
 // loc locates a finding.
@@ -83,6 +94,51 @@ func (c *compiler) fail(l loc, field string, err error) {
 
 func unsupported(what string) error {
 	return fmt.Errorf("%s: %w", what, ErrUnsupported)
+}
+
+// workflowRef resolves a reference to a workflow of this document and queues it for compilation.
+func (c *compiler) workflowRef(l loc, field string, ref expression.Expression) (string, bool) {
+	if ref.IsExpression(expression.WithArazzo11Grammar()) {
+		c.fail(l, field, unsupported("workflows in other Arazzo documents"))
+		return "", false
+	}
+	id := ref.String()
+	if c.doc.Arazzo.Workflows.Find(id) == nil {
+		c.fail(l, field, fmt.Errorf("workflow %q not found", id))
+		return "", false
+	}
+	if !slices.Contains(c.queue, id) {
+		c.queue = append(c.queue, id)
+	}
+	return id, true
+}
+
+// cycles reports each dependsOn cycle among the reachable workflows.
+func (c *compiler) cycles() {
+	const visiting, done = 1, 2
+	state := map[string]int{}
+	var path []string
+	var visit func(string)
+	visit = func(id string) {
+		state[id] = visiting
+		path = append(path, id)
+		for _, d := range c.flows[id].deps {
+			switch state[d] {
+			case visiting:
+				cycle := append(slices.Clone(path[slices.Index(path, d):]), d)
+				c.fail(loc{workflow: d}, "dependsOn", fmt.Errorf("dependsOn cycle: %s", strings.Join(cycle, " -> ")))
+			case 0:
+				visit(d)
+			}
+		}
+		path = path[:len(path)-1]
+		state[id] = done
+	}
+	for _, id := range c.queue {
+		if state[id] == 0 {
+			visit(id)
+		}
+	}
 }
 
 // use records that a call reaches source with the given security alternatives.
