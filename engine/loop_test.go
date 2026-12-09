@@ -87,7 +87,7 @@ func TestEffectFreeLoopFails(t *testing.T) {
     steps:
       - {stepId: b, workflowId: x}
 `,
-			want: engine.Failure{Workflow: "x", Step: "a", Kind: engine.FailureLoop},
+			want: engine.Failure{Workflow: "x", Step: "", Kind: engine.FailureLoop}, // x is still resolving y
 		},
 	}
 	for _, tt := range tests {

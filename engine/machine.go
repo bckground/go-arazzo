@@ -140,7 +140,7 @@ func (m *Machine) advance() {
 func (m *Machine) abort(f *frame, fl *flow) {
 	failure := Failure{Workflow: f.Workflow, Kind: FailureLoop,
 		Message: fmt.Sprintf("%d transitions without an effect", maxTransitions)}
-	if i := f.active(); i < len(fl.steps) {
+	if i := f.active(); f.Deps == len(fl.deps) && i < len(fl.steps) {
 		failure.Step = fl.steps[i].id
 	}
 	m.st.Frames = nil
