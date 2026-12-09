@@ -260,23 +260,6 @@ workflows:
 			finding: engine.Finding{Workflow: "w", Step: "a", Field: "requestBody.replacements[0]"},
 		},
 		{
-			name: "selector replacement value",
-			src: head11 + `workflows:
-  - workflowId: w
-    inputs: {type: object, properties: {pet: {type: object}}}
-    steps:
-      - stepId: a
-        operationId: addPet
-        requestBody:
-          payload: {name: x}
-          replacements:
-            - target: /name
-              value: {context: $inputs.pet, selector: $.name, type: jsonpath}
-`,
-			want: "Selector", unsupported: true,
-			finding: engine.Finding{Workflow: "w", Step: "a", Field: "requestBody.replacements[0].value"},
-		},
-		{
 			name: "xpath criterion",
 			src: head10 + `workflows:
   - workflowId: w

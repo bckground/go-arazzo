@@ -1,0 +1,42 @@
+arazzo: 1.1.0
+info:
+  title: Selector Objects and querystring
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: select
+    inputs:
+      type: object
+      properties:
+        pet: {type: object}
+    steps:
+      - stepId: find
+        operationId: findPetsByStatus
+        parameters:
+          - name: status
+            in: query
+            value: {context: $inputs.pet, selector: $.status, type: jsonpath}
+          - name: X-Pet
+            in: header
+            value: {context: $inputs.pet, selector: /name, type: {type: jsonpointer, version: rfc6901}}
+          - {name: filter, in: querystring, value: 'name={$inputs.pet#/name}&limit=5'}
+        outputs:
+          first:
+            context: $response.body
+            selector: $[0]
+            type: {type: jsonpath, version: rfc9535}
+      - stepId: add
+        operationId: addPet
+        requestBody:
+          payload:
+            name: {context: $steps.find.outputs.first, selector: $.name, type: jsonpath}
+            tags: [{id: 1, label: a}, {id: 2, label: b}]
+          replacements:
+            - target: $.tags[?@.id == 2].label
+              targetSelectorType: {type: jsonpath, version: rfc9535}
+              value: {context: $inputs.pet, selector: /tag, type: jsonpointer}
+            - target: /owner
+              value: {context: $steps.find.outputs.first, selector: $.owner, type: jsonpath}

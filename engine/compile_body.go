@@ -8,7 +8,6 @@ import (
 	"github.com/bckground/go-arazzo/internal/expr"
 	"github.com/speakeasy-api/openapi/arazzo"
 	crit "github.com/speakeasy-api/openapi/arazzo/criterion"
-	"go.yaml.in/yaml/v3"
 )
 
 func (c *compiler) body(l loc, rb *arazzo.RequestBody, declared []string) *body {
@@ -32,8 +31,8 @@ func (c *compiler) body(l loc, rb *arazzo.RequestBody, declared []string) *body 
 	return b
 }
 
-// replacement compiles a payload replacement. XPath targets, XML payloads,
-// non-RFC 9535 JSONPath and Selector Object values are unsupported.
+// replacement compiles a payload replacement. XPath targets, XML payloads and
+// non-RFC 9535 JSONPath are unsupported.
 func (c *compiler) replacement(l loc, field string, r *arazzo.PayloadReplacement, contentType string) (replacement, bool) {
 	spec := expr.ReplacementSpec{Target: string(r.Target)}
 	if isXML(contentType) {
@@ -46,10 +45,6 @@ func (c *compiler) replacement(l loc, field string, r *arazzo.PayloadReplacement
 			c.fail(l, field, unsupported(fmt.Sprintf("jsonpath %s", v)))
 			return replacement{}, false
 		}
-	}
-	if c.ver == expr.V11 && isSelector(r.Value) {
-		c.fail(l, field+".value", unsupported("Selector Object values"))
-		return replacement{}, false
 	}
 	if r.Value != nil {
 		v, err := nodeValue(r.Value)
@@ -70,22 +65,6 @@ func (c *compiler) replacement(l loc, field string, r *arazzo.PayloadReplacement
 func isXML(contentType string) bool {
 	mt, _, err := mime.ParseMediaType(contentType)
 	return err == nil && (mt == "application/xml" || mt == "text/xml" || strings.HasSuffix(mt, "+xml"))
-}
-
-// isSelector reports whether n is a Selector Object: a mapping with context and selector.
-func isSelector(n *yaml.Node) bool {
-	for n != nil && n.Kind == yaml.AliasNode {
-		n = n.Alias
-	}
-	if n == nil || n.Kind != yaml.MappingNode {
-		return false
-	}
-	var ctx, sel bool
-	for i := 0; i+1 < len(n.Content); i += 2 {
-		ctx = ctx || n.Content[i].Value == "context"
-		sel = sel || n.Content[i].Value == "selector"
-	}
-	return ctx && sel
 }
 
 // contentType picks the media type when the step omits it: the only declared

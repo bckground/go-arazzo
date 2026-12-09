@@ -247,6 +247,12 @@ var scenarios = []scenario{
 		trace:   []string{"broken/login#1"},
 	},
 	{
+		name: "selectors: parameters, payloads, replacements", fixture: "selectors.arazzo.yaml", workflow: "select",
+		inputs:  selectorInputs,
+		results: []engine.Result{jsonResult(200, `[{"name": "max", "owner": "ada"}]`), jsonResult(200, `{}`)},
+		trace:   []string{"select/find#1", "select/add#1"},
+	},
+	{
 		name: "requirements: dependency, step, sub-workflow", fixture: "requirements.arazzo.yaml", workflow: "root",
 		results: []engine.Result{jsonResult(200, `[]`), jsonResult(200, `{}`), jsonResult(200, `{}`)},
 		trace:   []string{"dep/find#1", "root/login#1", "child/order#1"},
