@@ -2,9 +2,11 @@ package engine_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -289,5 +291,81 @@ func TestRunCancelledDuringSleep(t *testing.T) {
 	}
 	if n := len(client.recorded()); n != 1 {
 		t.Errorf("%d calls, want 1", n)
+	}
+}
+
+// funcClient answers calls with do.
+type funcClient func(ctx context.Context, call engine.Call) (engine.Result, error)
+
+func (f funcClient) Do(ctx context.Context, call engine.Call) (engine.Result, error) { return f(ctx, call) }
+
+func asyncExecutable(t *testing.T, workflow string, clients engine.Clients) *engine.Executable {
+	t.Helper()
+	e, err := compile(t, loadDoc(t, "async.arazzo.yaml"), workflow).Bind(clients)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// TestRunConcurrentReceives: each receive answers only once both have started.
+func TestRunConcurrentReceives(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var started sync.WaitGroup
+	started.Add(2)
+	both := make(chan struct{})
+	go func() {
+		started.Wait()
+		close(both)
+	}()
+	orders := funcClient(func(ctx context.Context, call engine.Call) (engine.Result, error) {
+		started.Done()
+		select {
+		case <-both:
+		case <-ctx.Done():
+			return engine.Result{}, ctx.Err()
+		}
+		if call.Step == "confirm" {
+			return message(`{"status": "ok", "orderId": 7}`), nil
+		}
+		return message(`{"status": "ok", "shipmentId": 9}`), nil
+	})
+	out, err := asyncExecutable(t, "pair", engine.Clients{"orders": orders}).Run(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"orderId": json.Number("7"), "shipmentId": json.Number("9")}; !reflect.DeepEqual(out, want) {
+		t.Errorf("outputs = %v, want %v", out, want)
+	}
+}
+
+// TestRunCancelsLeftEffects: goto workflowId cancels the in-flight receive
+// while the run goes on; the next call answers only once that happened.
+func TestRunCancelsLeftEffects(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cancelled := make(chan error, 1)
+	orders := funcClient(func(ctx context.Context, _ engine.Call) (engine.Result, error) {
+		<-ctx.Done()
+		cancelled <- ctx.Err()
+		return engine.Result{}, ctx.Err()
+	})
+	petstore := funcClient(func(ctx context.Context, call engine.Call) (engine.Result, error) {
+		if call.Step == "ping" {
+			return jsonResult(200, `{"away": true}`), nil
+		}
+		select {
+		case err := <-cancelled:
+			if !errors.Is(err, context.Canceled) {
+				return engine.Result{}, err
+			}
+			return jsonResult(200, `{}`), nil
+		case <-ctx.Done():
+			return engine.Result{}, errors.New("receive not cancelled")
+		}
+	})
+	if _, err := asyncExecutable(t, "cancel", engine.Clients{"orders": orders, "petstore": petstore}).Run(ctx, nil); err != nil {
+		t.Fatal(err)
 	}
 }
