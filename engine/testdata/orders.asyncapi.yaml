@@ -20,6 +20,8 @@ channels:
         correlationId:
           location: $message.header#/requestId
         payload: {type: object}
+  audited:
+    $ref: '#/components/channels/audit'
   shipments:
     address: orders.shipped
     messages:
@@ -46,3 +48,7 @@ operations:
     action: receive
     channel:
       $ref: '#/channels/shipments'
+  auditOrder:
+    action: send
+    channel:
+      $ref: '#/channels/audited'

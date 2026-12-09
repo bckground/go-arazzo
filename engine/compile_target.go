@@ -123,7 +123,7 @@ func (c *compiler) loaded(l loc, field, source string) *arazzo.SourceDocument {
 		return sd
 	}
 	if d := c.doc.Arazzo.SourceDescriptions.Find(source); d != nil && d.Type == arazzo.SourceDescriptionTypeAsyncAPI {
-		c.fail(l, field, unsupported(fmt.Sprintf("source description %q is not loaded; AsyncAPI documents other than 3.x", source)))
+		c.fail(l, field, unsupported(fmt.Sprintf("AsyncAPI source description %q is not loaded: missing, or not AsyncAPI 3.x", source)))
 	} else {
 		c.fail(l, field, fmt.Errorf("source description %q is not loaded", source))
 	}

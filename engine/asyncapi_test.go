@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -59,6 +61,17 @@ func TestAsyncAPICalls(t *testing.T) {
           payload: x`,
 			want: engine.Call{
 				Kind: engine.KindSend, Operation: engine.Operation{Channel: "audit"},
+				Body: &engine.Body{ContentType: "application/json", Payload: "x"},
+			},
+		},
+		{
+			name: "send to a root channel defined in components",
+			step: `operationId: $sourceDescriptions.orders.auditOrder
+        action: send
+        requestBody:
+          payload: x`,
+			want: engine.Call{
+				Kind: engine.KindSend, Operation: engine.Operation{ID: "auditOrder", Channel: "audited"},
 				Body: &engine.Body{ContentType: "application/json", Payload: "x"},
 			},
 		},
@@ -177,7 +190,7 @@ workflows:
     steps:
       - {stepId: a, operationId: placeOrder, action: send}
 `,
-			want: "orders", unsupported: true,
+			want: "not loaded: missing, or not AsyncAPI 3.x", unsupported: true,
 			finding: engine.Finding{Workflow: "w", Step: "a", Field: "operationId"},
 		},
 	}
@@ -198,5 +211,44 @@ workflows:
 				t.Errorf("no finding at %+v in %+v", tt.finding, ce.Findings)
 			}
 		})
+	}
+}
+
+// TestAsyncAPIChannelUndetermined: an operation whose channel is not one of the
+// document's channels yields a finding, not an empty channel.
+func TestAsyncAPIChannelUndetermined(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"main.arazzo.yaml": `arazzo: 1.1.0
+info: {title: t, version: "1"}
+sourceDescriptions:
+  - {name: api, url: ./api.asyncapi.yaml, type: asyncapi}
+workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, operationId: notify, action: send}
+`,
+		"api.asyncapi.yaml": `asyncapi: 3.0.0
+info: {title: API, version: "1"}
+components:
+  channels:
+    hidden: {address: hidden}
+operations:
+  notify:
+    action: send
+    channel: {$ref: '#/components/channels/hidden'}
+`,
+	}
+	for name, src := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	doc := parseDoc(t, filepath.Join(dir, "main.arazzo.yaml"), strings.NewReader(files["main.arazzo.yaml"]))
+	_, err := engine.Compile(context.Background(), doc, "w", testConfig)
+	var ce *engine.CompileError
+	if !errors.As(err, &ce) || !hasFinding(ce, engine.Finding{Workflow: "w", Step: "a", Field: "operationId"}) ||
+		!strings.Contains(err.Error(), "channel") {
+		t.Errorf("err = %v, want a finding at w/a/operationId about its channel", err)
 	}
 }

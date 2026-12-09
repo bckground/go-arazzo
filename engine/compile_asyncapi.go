@@ -19,7 +19,12 @@ func (c *compiler) asyncByID(l loc, field, source string, doc *asyncapi.AsyncAPI
 		return target{}, false
 	}
 	ch := op.GetChannel().GetChannel()
-	t := target{source: source, kind: asyncKind(action), op: Operation{ID: id, Channel: channelKey(doc, ch)}}
+	key := channelKey(doc, op.GetChannel())
+	if key == "" {
+		c.fail(l, field, fmt.Errorf("the channel of operation %q is not one of the channels of source description %q", id, source))
+		return target{}, false
+	}
+	t := target{source: source, kind: asyncKind(action), op: Operation{ID: id, Channel: key}}
 	var msgs []*asyncapi.Message
 	if refs := op.GetMessages(); refs != nil {
 		for _, r := range refs {
@@ -76,10 +81,19 @@ func asyncKind(action *arazzo.StepAction) CallKind {
 	return KindSend
 }
 
-// channelKey is the key of ch under the document's channels; empty if absent.
-func channelKey(doc *asyncapi.AsyncAPI, ch *asyncapi.Channel) string {
-	for key, ref := range doc.GetChannels().All() {
-		if ch != nil && ref.GetObject() == ch {
+// channelKey is the key under the document's channels of the channel ref
+// points to: from a `#/channels/<key>` reference, else by the channel it
+// resolved to; empty if neither identifies one.
+func channelKey(doc *asyncapi.AsyncAPI, ref *asyncapi.ReferenceObject) string {
+	if key, ok := strings.CutPrefix(string(ref.GetReference()), "#/channels/"); ok && !strings.Contains(key, "/") {
+		key = jsonpointer.UnescapeString(key)
+		if _, found := doc.GetChannels().Get(key); found {
+			return key
+		}
+	}
+	ch := ref.GetChannel()
+	for key, c := range doc.GetChannels().All() {
+		if ch != nil && c.GetObject() == ch {
 			return key
 		}
 	}
