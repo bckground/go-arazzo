@@ -150,7 +150,7 @@ func (c *compiler) params(l loc, own, inherited []rawParam) []param {
 	for _, p := range merged {
 		field := "parameters." + p.name
 		if p.in == "" {
-			c.fail(l, "parameters", fmt.Errorf("parameter %q: operation steps require in", p.name))
+			c.fail(l, field, fmt.Errorf("parameter %q: operation steps require in", p.name))
 			continue
 		}
 		v, err := c.value(p.value)

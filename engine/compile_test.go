@@ -52,7 +52,8 @@ func TestCompileErrors(t *testing.T) {
         operationId: loginUser
         operationPath: '{$sourceDescriptions.petstore.url}#/paths/~1user~1login/get'
 `,
-			want: "only one of",
+			want:    "only one of",
+			finding: engine.Finding{Field: "validation-mutually-exclusive-fields"},
 		},
 		{
 			name: "source validation",
@@ -257,7 +258,7 @@ workflows:
       - {stepId: a, operationId: loginUser}
 `,
 			want:    "in",
-			finding: engine.Finding{Workflow: "w", Step: "a", Field: "parameters"},
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "parameters.trace"},
 		},
 		{
 			name: "external inputs schema reference",
@@ -336,7 +337,8 @@ workflows:
         operationId: $sourceDescriptions.store.getOrder
         parameters: [{name: id, in: path, value: o1}]
 `)
-	got := compile(t, doc, "w").Requirements()
+	w := compile(t, doc, "w")
+	got := w.Requirements()
 	want := []engine.Requirement{
 		{Source: "petstore", Type: engine.SourceOpenAPI, Security: []engine.SecurityScheme{
 			{Key: "api_key", Type: "apiKey", In: "header", Name: "api_key"},
@@ -352,8 +354,9 @@ workflows:
 	}
 
 	got[0].Security[0].Key = "mutated"
-	if again := compile(t, doc, "w").Requirements(); again[0].Security[0].Key != "api_key" {
-		t.Error("Requirements shares state with its caller")
+	got[0].Security[1].Scopes[0] = "mutated"
+	if again := w.Requirements(); !reflect.DeepEqual(again, want) {
+		t.Errorf("Requirements shares state with its caller: %+v", again)
 	}
 }
 

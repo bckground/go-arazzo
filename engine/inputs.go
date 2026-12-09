@@ -16,6 +16,8 @@ import (
 
 const schemaURL = "arazzo:///document.json"
 
+var pointerEscaper = strings.NewReplacer("~", "~0", "/", "~1")
+
 // compileSchema compiles a workflow's inputs schema. References resolve
 // against the document, so `#/components/inputs/<name>` works; external
 // references are refused.
@@ -86,7 +88,7 @@ func describe(ve *jsonschema.ValidationError) string {
 		}
 		ptr := ""
 		for _, tok := range e.InstanceLocation {
-			ptr += "/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(tok)
+			ptr += "/" + pointerEscaper.Replace(tok)
 		}
 		out = append(out, fmt.Sprintf("at %q: %s", ptr, k.LocalizedString(p)))
 	}

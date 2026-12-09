@@ -42,11 +42,15 @@ func validate(ctx context.Context, doc Document) []Finding {
 	validation.SortValidationErrors(errs)
 	var fs []Finding
 	for _, err := range errs {
+		f := Finding{Message: err.Error()}
 		var ve *validation.Error
-		if errors.As(err, &ve) && ve.Severity != validation.SeverityError {
-			continue
+		if errors.As(err, &ve) {
+			if ve.Severity != validation.SeverityError {
+				continue
+			}
+			f.Field = ve.Rule // the library exposes no path; line and column stay in Message
 		}
-		fs = append(fs, Finding{Message: err.Error()})
+		fs = append(fs, f)
 	}
 	return fs
 }

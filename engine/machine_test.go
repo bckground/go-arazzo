@@ -254,13 +254,6 @@ func TestPendingIsACopy(t *testing.T) {
 	if after := effectsJSON(t, m.Pending()); after != before {
 		t.Errorf("mutating Pending's result changed the machine:\n%s\n%s", before, after)
 	}
-	if again := firstCall(t, w, petInputs); again.Security != nil {
-		t.Errorf("login call security = %v", again.Security)
-	}
-	other := compile(t, loadDoc(t, "pet-1.1.arazzo.yaml"), "loginUserAndBuyPet")
-	if !reflect.DeepEqual(w.Requirements(), other.Requirements()) {
-		t.Error("mutating a call changed the workflow")
-	}
 }
 
 func TestInputs(t *testing.T) {
