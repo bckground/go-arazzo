@@ -1,0 +1,53 @@
+arazzo: 1.1.0
+info:
+  title: Criteria and replacements
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: match
+    inputs:
+      type: object
+      properties:
+        name: {type: string}
+    steps:
+      - stepId: add
+        operationId: addPet
+        requestBody:
+          payload:
+            name: placeholder
+            tags: [a, b]
+            meta: {}
+          replacements:
+            - {target: /name, value: $inputs.name}
+            - {target: /meta/owner, value: '{$inputs.name}!'}
+            - {target: '$.tags[*]', targetSelectorType: jsonpath, value: x}
+        successCriteria:
+          - context: $response.header.X-Id
+            condition: '^ok-\d+$'
+            type: regex
+          - context: $response.body
+            condition: '$.items[?@.ok == true]'
+            type: jsonpath
+  - workflowId: broken
+    inputs:
+      type: object
+      properties:
+        recover: {type: boolean}
+    steps:
+      - stepId: add
+        operationId: addPet
+        requestBody:
+          payload: {name: x}
+          replacements:
+            - {target: /missing/deep, value: y}
+        onFailure:
+          - name: fallback
+            type: goto
+            stepId: login
+            criteria:
+              - condition: $inputs.recover == true
+      - stepId: login
+        operationId: loginUser

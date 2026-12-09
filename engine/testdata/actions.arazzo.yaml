@@ -1,0 +1,77 @@
+arazzo: 1.0.1
+info:
+  title: Actions
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: flow
+    successActions:
+      - name: done
+        type: end
+        criteria:
+          - condition: $statusCode == 204
+    failureActions:
+      - name: recover
+        type: goto
+        stepId: fallback
+        criteria:
+          - condition: $statusCode == 503
+      - name: handoff
+        type: goto
+        workflowId: rescue
+        criteria:
+          - condition: $statusCode == 502
+      - name: stop
+        type: end
+        criteria:
+          - condition: $statusCode == 400
+    steps:
+      - stepId: a
+        operationId: loginUser
+        successCriteria:
+          - condition: $statusCode < 300
+        onSuccess:
+          - name: skip
+            type: goto
+            stepId: c
+            criteria:
+              - condition: $response.body#/skip == true
+        outputs:
+          n: $response.body#/n
+      - stepId: b
+        operationId: loginUser
+        successCriteria:
+          - condition: $statusCode == 200
+        onFailure:
+          - name: recover
+            type: end
+            criteria:
+              - condition: $statusCode == 418
+      - stepId: c
+        operationId: loginUser
+        successCriteria:
+          - condition: $statusCode == 200
+        onSuccess:
+          - name: finish
+            type: end
+        outputs:
+          n: $response.body#/n
+      - stepId: fallback
+        operationId: loginUser
+        outputs:
+          n: $response.body#/n
+    outputs:
+      a: $steps.a.outputs.n
+      c: $steps.c.outputs.n
+      fallback: $steps.fallback.outputs.n
+  - workflowId: rescue
+    steps:
+      - stepId: r
+        operationId: loginUser
+        outputs:
+          n: $response.body#/n
+    outputs:
+      rescued: $steps.r.outputs.n

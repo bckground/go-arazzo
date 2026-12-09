@@ -3,6 +3,7 @@ package engine_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -94,6 +95,54 @@ func drive(t *testing.T, m *engine.Machine, results ...engine.Result) ([]engine.
 		}
 		results = results[1:]
 	}
+}
+
+// driveEffects answers each pending call with the next result and wakes each
+// pending sleep, until the machine finishes. It returns every effect seen.
+func driveEffects(t *testing.T, m *engine.Machine, results ...engine.Result) ([]engine.Effect, engine.Outcome) {
+	t.Helper()
+	var effects []engine.Effect
+	for {
+		if out, ok := m.Outcome(); ok {
+			if len(results) > 0 {
+				t.Fatalf("finished with %d unused results", len(results))
+			}
+			return effects, out
+		}
+		pending := m.Pending()
+		if len(pending) != 1 {
+			t.Fatalf("pending = %d effects, want 1", len(pending))
+		}
+		effects = append(effects, pending[0])
+		switch e := pending[0].(type) {
+		case engine.Sleep:
+			if err := m.Wake(e.Seq); err != nil {
+				t.Fatalf("wake %d: %v", e.Seq, err)
+			}
+		case engine.Call:
+			if len(results) == 0 {
+				t.Fatalf("no result left for call %d (%s)", e.Seq, e.Step)
+			}
+			if err := m.Deliver(e.Seq, results[0]); err != nil {
+				t.Fatalf("deliver %d: %v", e.Seq, err)
+			}
+			results = results[1:]
+		}
+	}
+}
+
+// trace renders effects as "workflow/step#attempt" for calls and "sleep <d>" for sleeps.
+func trace(effects []engine.Effect) []string {
+	out := make([]string, len(effects))
+	for i, e := range effects {
+		switch e := e.(type) {
+		case engine.Call:
+			out[i] = fmt.Sprintf("%s/%s#%d", e.Workflow, e.Step, e.Attempt)
+		case engine.Sleep:
+			out[i] = fmt.Sprintf("sleep %v", e.Duration)
+		}
+	}
+	return out
 }
 
 // firstCall starts w and returns its first pending call.

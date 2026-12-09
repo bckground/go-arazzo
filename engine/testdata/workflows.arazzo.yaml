@@ -1,0 +1,74 @@
+arazzo: 1.0.1
+info:
+  title: Workflow expressions
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: twice
+    steps:
+      - stepId: first
+        workflowId: echo
+        parameters:
+          - {name: v, value: one}
+      - stepId: check
+        operationId: loginUser
+        parameters:
+          - {name: username, in: query, value: $workflows.echo.outputs.v}
+      - stepId: second
+        workflowId: echo
+        parameters:
+          - {name: v, value: two}
+    outputs:
+      v: $workflows.echo.outputs.v
+      in: $workflows.echo.inputs.v
+      unknown: $workflows.chain.outputs.body
+  - workflowId: echo
+    inputs:
+      type: object
+      properties:
+        v: {type: string}
+    steps:
+      - stepId: e
+        operationId: loginUser
+        outputs:
+          body: $response.body
+    outputs:
+      v: $inputs.v
+      body: $steps.e.outputs.body
+  - workflowId: tail
+    steps:
+      - stepId: runChain
+        workflowId: chain
+        parameters:
+          - {name: x, value: 1}
+        outputs:
+          body: $outputs.body
+      - stepId: needsChain
+        workflowId: needsChain
+    outputs:
+      body: $steps.runChain.outputs.body
+      chainBody: $workflows.chain.outputs.body
+      chainIn: $workflows.chain.inputs.x
+      echoIn: $workflows.echo.inputs.v
+  - workflowId: chain
+    inputs:
+      type: object
+      properties:
+        x: {type: integer}
+    steps:
+      - stepId: c
+        operationId: loginUser
+        onSuccess:
+          - name: jump
+            type: goto
+            workflowId: echo
+    outputs:
+      body: $inputs.x
+  - workflowId: needsChain
+    dependsOn: [chain]
+    steps:
+      - stepId: n
+        operationId: loginUser

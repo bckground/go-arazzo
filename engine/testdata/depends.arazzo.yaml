@@ -1,0 +1,69 @@
+arazzo: 1.0.1
+info:
+  title: Dependencies
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: main
+    dependsOn: [setup, prepare]
+    inputs:
+      type: object
+      required: [user]
+      properties:
+        user: {type: string}
+        tenant: {type: string}
+    steps:
+      - stepId: m
+        operationId: loginUser
+        parameters:
+          - {name: username, in: query, value: $workflows.setup.outputs.token}
+          - {name: password, in: query, value: $workflows.prepare.inputs.user}
+    outputs:
+      token: $workflows.setup.outputs.token
+  - workflowId: prepare
+    dependsOn: [setup]
+    inputs:
+      type: object
+      properties:
+        user: {type: string}
+    steps:
+      - stepId: p
+        operationId: loginUser
+        parameters:
+          - {name: username, in: query, value: $inputs.user}
+  - workflowId: setup
+    inputs:
+      type: object
+      required: [tenant]
+      properties:
+        tenant: {type: string}
+    steps:
+      - stepId: s
+        operationId: loginUser
+        parameters:
+          - {name: username, in: query, value: $inputs.tenant}
+        successCriteria:
+          - condition: $statusCode == 200
+        outputs:
+          token: $response.body
+    outputs:
+      token: $steps.s.outputs.token
+  - workflowId: outer
+    inputs:
+      type: object
+      properties:
+        user: {type: string}
+        tenant: {type: string}
+    steps:
+      - stepId: callMain
+        workflowId: main
+        parameters:
+          - {name: user, value: $inputs.user}
+          - {name: tenant, value: $inputs.tenant}
+        outputs:
+          token: $outputs.token
+    outputs:
+      token: $steps.callMain.outputs.token

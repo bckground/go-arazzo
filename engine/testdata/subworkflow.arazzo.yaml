@@ -1,0 +1,71 @@
+arazzo: 1.0.1
+info:
+  title: Sub-workflows
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: top
+    inputs:
+      type: object
+      properties:
+        name: {}
+        missing: {type: string}
+    parameters:
+      - {name: depth, in: query, value: 1}
+    steps:
+      - stepId: callMiddle
+        workflowId: middle
+        parameters:
+          - {name: name, value: $inputs.name}
+          - {name: absent, value: $inputs.missing}
+        successCriteria:
+          - condition: $outputs.greeting != 'bye'
+        onFailure:
+          - name: again
+            type: retry
+            criteria:
+              - condition: $outputs.greeting == null
+        outputs:
+          greeting: $outputs.greeting
+          depth: $outputs.depth
+    outputs:
+      greeting: $steps.callMiddle.outputs.greeting
+      depth: $steps.callMiddle.outputs.depth
+  - workflowId: middle
+    inputs:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        absent: {type: string}
+        depth: {type: integer}
+    steps:
+      - stepId: callBottom
+        workflowId: bottom
+        parameters:
+          - {name: name, value: $inputs.name}
+        outputs:
+          text: $outputs.text
+    outputs:
+      greeting: $steps.callBottom.outputs.text
+      depth: $inputs.depth
+  - workflowId: bottom
+    inputs:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+    steps:
+      - stepId: greet
+        operationId: loginUser
+        parameters:
+          - {name: username, in: query, value: $inputs.name}
+        successCriteria:
+          - condition: $statusCode == 200
+        outputs:
+          text: $response.body
+    outputs:
+      text: $steps.greet.outputs.text

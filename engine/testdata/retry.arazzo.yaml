@@ -1,0 +1,72 @@
+arazzo: 1.0.1
+info:
+  title: Retry
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: retry
+    steps:
+      - stepId: a
+        operationId: loginUser
+        parameters:
+          - {name: username, in: query, value: $steps.login.outputs.token}
+          - {name: password, in: query, value: $workflows.auth.outputs.token}
+        successCriteria:
+          - condition: $statusCode == 200
+        onSuccess:
+          - name: finish
+            type: end
+        onFailure:
+          - name: busy
+            type: retry
+            retryAfter: 2
+            retryLimit: 2
+            criteria:
+              - condition: $statusCode == 503
+          - name: once
+            type: retry
+            criteria:
+              - condition: $statusCode == 500
+          - name: refresh
+            type: retry
+            stepId: login
+            retryAfter: 1
+            criteria:
+              - condition: $statusCode == 401
+          - name: reauth
+            type: retry
+            workflowId: auth
+            criteria:
+              - condition: $statusCode == 403
+          - name: giveUp
+            type: goto
+            stepId: fallback
+            criteria:
+              - condition: $statusCode != 418
+      - stepId: fallback
+        operationId: loginUser
+        onSuccess:
+          - name: finish
+            type: end
+      - stepId: login
+        operationId: loginUser
+        successCriteria:
+          - condition: $statusCode == 200
+        onSuccess:
+          - name: stopHere
+            type: end
+        outputs:
+          token: $response.body#/token
+  - workflowId: auth
+    steps:
+      - stepId: x
+        operationId: loginUser
+        successCriteria:
+          - condition: $statusCode == 200
+        outputs:
+          token: $response.body#/token
+    outputs:
+      token: $steps.x.outputs.token
