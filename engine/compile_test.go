@@ -156,7 +156,7 @@ workflows:
 			finding: engine.Finding{Workflow: "w", Step: "a", Field: "timeout"},
 		},
 		{
-			name: "action parameters",
+			name: "bad action parameter",
 			src: head11 + `workflows:
   - workflowId: w
     steps:
@@ -167,17 +167,17 @@ workflows:
             type: goto
             workflowId: v
             parameters:
-              - {name: x, value: 1}
+              - {name: x, value: '{$bogus}'}
   - workflowId: v
-    inputs: {type: object, properties: {x: {type: integer}}}
+    inputs: {type: object, properties: {x: {type: string}}}
     steps:
       - {stepId: b, operationId: loginUser}
 `,
-			want: "action parameters", unsupported: true,
-			finding: engine.Finding{Workflow: "w", Step: "a", Field: "onSuccess[0].parameters"},
+			want:    "bogus",
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "onSuccess[0].parameters.x"},
 		},
 		{
-			name: "workflow action parameters",
+			name: "bad workflow action parameter",
 			src: head11 + `workflows:
   - workflowId: w
     failureActions:
@@ -185,16 +185,16 @@ workflows:
         type: retry
         workflowId: v
         parameters:
-          - {name: x, value: 1}
+          - {name: x, value: '{$bogus}'}
     steps:
       - {stepId: a, operationId: loginUser}
   - workflowId: v
-    inputs: {type: object, properties: {x: {type: integer}}}
+    inputs: {type: object, properties: {x: {type: string}}}
     steps:
       - {stepId: b, operationId: loginUser}
 `,
-			want: "action parameters", unsupported: true,
-			finding: engine.Finding{Workflow: "w", Field: "failureActions[0].parameters"},
+			want:    "bogus",
+			finding: engine.Finding{Workflow: "w", Field: "failureActions[0].parameters.x"},
 		},
 		{
 			name: "action criterion",

@@ -1,0 +1,61 @@
+arazzo: 1.1.0
+info:
+  title: Action parameters
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+components:
+  parameters:
+    origin: {name: origin, value: flow}
+workflows:
+  - workflowId: flow
+    steps:
+      - stepId: a
+        operationId: loginUser
+        successCriteria:
+          - condition: $statusCode == 200
+        onSuccess:
+          - name: next
+            type: goto
+            workflowId: next
+            parameters:
+              - {name: token, value: $response.body#/token}
+              - reference: $components.parameters.origin
+        onFailure:
+          - name: recover
+            type: retry
+            retryAfter: 1
+            workflowId: recover
+            parameters:
+              - {name: code, value: $statusCode}
+              - {name: reason, value: $response.body#/reason}
+  - workflowId: recover
+    inputs:
+      type: object
+      required: [code]
+      properties:
+        code: {type: integer}
+        reason: {type: string}
+    steps:
+      - stepId: r
+        operationId: loginUser
+        parameters:
+          - {name: code, in: query, value: $inputs.code}
+          - {name: reason, in: query, value: $inputs.reason}
+  - workflowId: next
+    inputs:
+      type: object
+      required: [token, origin]
+      properties:
+        token: {type: string}
+        origin: {type: string}
+    steps:
+      - stepId: n
+        operationId: loginUser
+        parameters:
+          - {name: Authorization, in: header, value: 'Bearer {$inputs.token}'}
+    outputs:
+      token: $inputs.token
+      origin: $inputs.origin

@@ -37,9 +37,10 @@ type replaced struct {
 
 // detour is a retry's target: a step index, or a workflow when Workflow is set.
 type detour struct {
-	Step     int    `json:"step"`
-	Workflow string `json:"workflow,omitempty"`
-	Running  bool   `json:"running"`
+	Step     int            `json:"step"`
+	Workflow string         `json:"workflow,omitempty"`
+	Inputs   map[string]any `json:"inputs,omitempty"` // workflow inputs, evaluated when the retry was taken
+	Running  bool           `json:"running"`
 }
 
 // stepDetour reports whether a step detour is running.
@@ -72,16 +73,16 @@ func (m *Machine) pop() frame {
 	return f
 }
 
-// enter pushes workflow id with empty inputs; invalid inputs fail the current workflow.
-func (m *Machine) enter(f *frame, s *step, id string, ret returnKind) {
-	if in, ok := m.targetInputs(f, s, id); ok {
+// enter pushes workflow id; invalid inputs fail the current workflow.
+func (m *Machine) enter(f *frame, s *step, id string, inputs map[string]any, ret returnKind) {
+	if in, ok := m.targetInputs(f, s, id, inputs); ok {
 		m.push(id, in, ret)
 	}
 }
 
-// tailCall replaces the top frame with workflow id, run with empty inputs.
-func (m *Machine) tailCall(f *frame, s *step, id string) {
-	in, ok := m.targetInputs(f, s, id)
+// tailCall replaces the top frame with workflow id.
+func (m *Machine) tailCall(f *frame, s *step, id string, inputs map[string]any) {
+	in, ok := m.targetInputs(f, s, id, inputs)
 	if !ok {
 		return
 	}
@@ -89,10 +90,10 @@ func (m *Machine) tailCall(f *frame, s *step, id string) {
 	*f = frame{Workflow: id, Inputs: in, Return: f.Return, Replaced: rep, Attempt: 1, Outputs: map[string]map[string]any{}}
 }
 
-// targetInputs checks empty inputs for an action's target workflow id. If they
+// targetInputs checks the inputs of an action's target workflow id. If they
 // are invalid, the current workflow fails (input) and ok is false.
-func (m *Machine) targetInputs(f *frame, s *step, id string) (map[string]any, bool) {
-	in, err := m.wf.checkInputs(id, map[string]any{})
+func (m *Machine) targetInputs(f *frame, s *step, id string, inputs map[string]any) (map[string]any, bool) {
+	in, err := m.wf.checkInputs(id, inputs)
 	if err != nil {
 		m.fail(Failure{Workflow: f.Workflow, Step: s.id, Kind: FailureInput, Message: err.Error()})
 		return nil, false

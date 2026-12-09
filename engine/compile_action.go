@@ -18,7 +18,7 @@ type rawAction struct {
 	workflowID *expression.Expression
 	retryAfter *float64
 	retryLimit *int
-	parameters bool
+	parameters []*arazzo.ReusableParameter
 	criteria   []crit.Criterion
 }
 
@@ -26,7 +26,7 @@ func (c *compiler) successActions(l loc, field string, ras []*arazzo.ReusableSuc
 	return compileActions(c, l, field, ras, index, func(a *arazzo.SuccessAction) rawAction {
 		return rawAction{
 			name: a.Name, kind: actionKind(a.Type), stepID: a.StepID, workflowID: a.WorkflowID,
-			parameters: len(a.Parameters) > 0, criteria: a.Criteria,
+			parameters: a.Parameters, criteria: a.Criteria,
 		}
 	})
 }
@@ -35,7 +35,7 @@ func (c *compiler) failureActions(l loc, field string, ras []*arazzo.ReusableFai
 	return compileActions(c, l, field, ras, index, func(a *arazzo.FailureAction) rawAction {
 		return rawAction{
 			name: a.Name, kind: actionKind(a.Type), stepID: a.StepID, workflowID: a.WorkflowID,
-			retryAfter: a.RetryAfter, retryLimit: a.RetryLimit, parameters: len(a.Parameters) > 0, criteria: a.Criteria,
+			retryAfter: a.RetryAfter, retryLimit: a.RetryLimit, parameters: a.Parameters, criteria: a.Criteria,
 		}
 	})
 }
@@ -61,9 +61,7 @@ func compileActions[T any, R interface {
 // action compiles an action. retryLimit defaults to 1; stepId resolves against index.
 func (c *compiler) action(l loc, field string, r rawAction, index map[string]int) action {
 	a := action{name: r.name, kind: r.kind, step: -1, retryLimit: 1}
-	if r.parameters {
-		c.fail(l, field+".parameters", unsupported("action parameters"))
-	}
+	a.inputs = c.inputs(l, field+".parameters", c.resolveParams(r.parameters), nil)
 	if r.stepID != nil {
 		i, ok := index[*r.stepID]
 		if !ok {

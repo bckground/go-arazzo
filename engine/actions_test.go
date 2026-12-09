@@ -102,6 +102,28 @@ func TestGotoWorkflowInvalidInputs(t *testing.T) {
 	checkOutcome(t, out, nil, &engine.Failure{Workflow: "w", Step: "a", Kind: engine.FailureInput, Message: "strict"})
 }
 
+func TestActionParameters(t *testing.T) {
+	w := compile(t, loadDoc(t, "action-parameters.arazzo.yaml"), "flow")
+	effects, out := driveEffects(t, start(t, w, nil),
+		jsonResult(500, `{"reason": "busy"}`),
+		jsonResult(200, `{}`),
+		jsonResult(200, `{"token": "t1"}`),
+		jsonResult(200, `{}`),
+	)
+	if got, want := trace(effects), []string{"flow/a#1", "sleep 1s", "recover/r#1", "flow/a#2", "next/n#1"}; !slices.Equal(got, want) {
+		t.Fatalf("effects = %v, want %v", got, want)
+	}
+	wantDetour := []engine.Parameter{{Name: "code", In: "query", Value: json.Number("500")}, {Name: "reason", In: "query", Value: "busy"}}
+	if got := effects[2].(engine.Call).Parameters; !reflect.DeepEqual(got, wantDetour) {
+		t.Errorf("detour parameters = %+v, want %+v (evaluated when the action was taken)", got, wantDetour)
+	}
+	wantNext := []engine.Parameter{{Name: "Authorization", In: "header", Value: "Bearer t1"}}
+	if got := effects[4].(engine.Call).Parameters; !reflect.DeepEqual(got, wantNext) {
+		t.Errorf("tail call parameters = %+v, want %+v", got, wantNext)
+	}
+	checkOutcome(t, out, map[string]any{"token": "t1", "origin": "flow"}, nil)
+}
+
 // checkOutcome asserts outputs on success, or a failure whose Message contains want.Message.
 func checkOutcome(t *testing.T, out engine.Outcome, outputs map[string]any, want *engine.Failure) {
 	t.Helper()

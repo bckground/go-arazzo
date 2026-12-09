@@ -169,6 +169,13 @@ var scenarios = []scenario{
 		trace:   []string{"retry/a#1", "auth/x#1"}, fails: engine.FailureDetour,
 	},
 	{
+		name: "actions: parameters of goto and retry targets", fixture: "action-parameters.arazzo.yaml", workflow: "flow",
+		results: []engine.Result{
+			jsonResult(500, `{"reason": "busy"}`), jsonResult(200, `{}`), jsonResult(200, `{"token": "t1"}`), jsonResult(200, `{}`),
+		},
+		trace: []string{"flow/a#1", "sleep 1s", "recover/r#1", "flow/a#2", "next/n#1"}, slept: time.Second,
+	},
+	{
 		name: "sub-workflows: three deep", fixture: "subworkflow.arazzo.yaml", workflow: "top",
 		inputs:  map[string]any{"name": "ada"},
 		results: []engine.Result{jsonResult(200, `"hello ada"`)},

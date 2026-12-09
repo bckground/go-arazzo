@@ -75,7 +75,7 @@ func (c *compiler) step(workflowID string, s *arazzo.Step, inherited []rawParam,
 		if s.Timeout != nil {
 			c.fail(l, "timeout", errors.New("workflow steps cannot have a timeout"))
 		}
-		st.inputs = c.inputs(l, c.resolveParams(s.Parameters), inherited)
+		st.inputs = c.inputs(l, "parameters", c.resolveParams(s.Parameters), inherited)
 	} else {
 		t, ok := c.target(l, s)
 		if ok {
@@ -121,9 +121,9 @@ func (c *compiler) criterion(l loc, field string, cr *crit.Criterion) (criterion
 	return criterion{condition: cr.Condition, Criterion: parsed}, true
 }
 
-// inputs maps a workflow step's parameters to inputs by name, ignoring in:
-// own ones, then inherited ones they do not override.
-func (c *compiler) inputs(l loc, own, inherited []rawParam) []param {
+// inputs maps parameters to workflow inputs by name, ignoring in: own ones,
+// then inherited ones they do not override.
+func (c *compiler) inputs(l loc, field string, own, inherited []rawParam) []param {
 	seen := map[string]bool{}
 	var out []param
 	for _, p := range append(slices.Clone(own), inherited...) {
@@ -133,7 +133,7 @@ func (c *compiler) inputs(l loc, own, inherited []rawParam) []param {
 		seen[p.name] = true
 		v, err := c.value(p.value)
 		if err != nil {
-			c.fail(l, "parameters."+p.name, err)
+			c.fail(l, field+"."+p.name, err)
 			continue
 		}
 		out = append(out, param{name: p.name, value: v})

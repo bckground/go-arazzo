@@ -126,7 +126,7 @@ func (m *Machine) advance() {
 			if f.Detour.Workflow == "" {
 				m.begin(f, fl, fl.steps[f.Detour.Step], 1)
 			} else {
-				m.enter(f, fl.steps[f.Step], f.Detour.Workflow, returnDetour)
+				m.enter(f, fl.steps[f.Step], f.Detour.Workflow, f.Detour.Inputs, returnDetour)
 			}
 		case f.Step >= len(fl.steps):
 			m.succeed()
@@ -159,13 +159,7 @@ func (m *Machine) begin(f *frame, fl *flow, s *step, attempt int) {
 		m.st.Pending = append(m.st.Pending, effect{Call: &call})
 		return
 	}
-	inputs := map[string]any{}
-	for _, p := range s.inputs {
-		if v := p.value.Eval(sc); v != nil {
-			inputs[p.name] = v
-		}
-	}
-	in, err := m.wf.checkInputs(s.workflow, inputs)
+	in, err := m.wf.checkInputs(s.workflow, evalInputs(s.inputs, sc))
 	if err != nil {
 		m.settle(stepResult{fail: &stepFailure{FailureInput, err.Error()}, sc: sc})
 		return
@@ -215,6 +209,17 @@ func (m *Machine) scope(f *frame, fl *flow) *expr.Scope {
 		wfs[id] = expr.WorkflowIO{Inputs: r.Inputs, Outputs: r.Outputs}
 	}
 	return &expr.Scope{Inputs: f.Inputs, Steps: f.Outputs, Workflows: wfs, Sources: fl.sources, Self: fl.self}
+}
+
+// evalInputs evaluates workflow inputs, omitting null values.
+func evalInputs(ps []param, sc *expr.Scope) map[string]any {
+	inputs := map[string]any{}
+	for _, p := range ps {
+		if v := p.value.Eval(sc); v != nil {
+			inputs[p.name] = v
+		}
+	}
+	return inputs
 }
 
 // evalOutputs evaluates outputs in order; each sees the earlier ones as $outputs.

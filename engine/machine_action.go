@@ -78,7 +78,7 @@ func (m *Machine) onSuccess(f *frame, s *step, sc *expr.Scope) {
 	case taken.kind == actionEnd:
 		m.succeed()
 	default:
-		m.transfer(f, s, taken)
+		m.transfer(f, s, taken, sc)
 	}
 }
 
@@ -99,14 +99,14 @@ func (m *Machine) onFailure(f *frame, s *step, r stepResult) {
 	case taken == nil || taken.kind == actionEnd:
 		m.fail(Failure{Workflow: f.Workflow, Step: s.id, Kind: r.fail.kind, Message: r.fail.message})
 	case taken.kind == actionGoto:
-		m.transfer(f, s, taken)
+		m.transfer(f, s, taken, r.sc)
 	default:
-		m.retry(f, taken, r.headers)
+		m.retry(f, taken, r.headers, r.sc)
 	}
 }
 
 // retry schedules the next attempt: an optional Sleep, then an optional detour, then the step.
-func (m *Machine) retry(f *frame, a *action, headers map[string][]string) {
+func (m *Machine) retry(f *frame, a *action, headers map[string][]string, sc *expr.Scope) {
 	if f.Retries == nil {
 		f.Retries = map[string]int{}
 	}
@@ -114,6 +114,9 @@ func (m *Machine) retry(f *frame, a *action, headers map[string][]string) {
 	f.Attempt++
 	if a.step >= 0 || a.workflow != "" {
 		f.Detour = &detour{Step: a.step, Workflow: a.workflow}
+		if a.workflow != "" {
+			f.Detour.Inputs = evalInputs(a.inputs, sc)
+		}
 	}
 	if d := retryDelay(headers, a.retryAfter, m.wf.cfg.MaxRetryDelay); d > 0 {
 		m.st.Pending = append(m.st.Pending, effect{Sleep: &Sleep{Seq: m.seq(), Duration: d}})
@@ -121,9 +124,9 @@ func (m *Machine) retry(f *frame, a *action, headers map[string][]string) {
 }
 
 // transfer performs a goto.
-func (m *Machine) transfer(f *frame, s *step, a *action) {
+func (m *Machine) transfer(f *frame, s *step, a *action, sc *expr.Scope) {
 	if a.workflow != "" {
-		m.tailCall(f, s, a.workflow)
+		m.tailCall(f, s, a.workflow, evalInputs(a.inputs, sc))
 		return
 	}
 	f.moveTo(a.step)

@@ -76,6 +76,7 @@ type action struct {
 	kind       actionKind
 	step       int
 	workflow   string
+	inputs     []param // workflow target inputs
 	retryAfter time.Duration
 	retryLimit int
 	criteria   []criterion
