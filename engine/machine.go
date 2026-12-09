@@ -2,7 +2,9 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"slices"
+	"strings"
 
 	"github.com/bckground/go-arazzo/internal/expr"
 )
@@ -71,7 +73,7 @@ func (m *Machine) Deliver(seq int, r Result) error {
 	}
 	call := *m.st.Pending[i].Call
 	m.st.Pending = slices.Delete(m.st.Pending, i, i+1)
-	m.complete(call, r)
+	m.complete(call, validResult(r))
 	m.advance()
 	return nil
 }
@@ -186,6 +188,24 @@ func (m *Machine) complete(call Call, r Result) {
 	sc.Request = request(call)
 	sc.Response = &expr.Message{Header: r.Headers, Body: expr.DecodeBody(r.ContentType, r.Body)}
 	m.settle(stepResult{sc: sc, headers: r.Headers})
+}
+
+// validResult replaces invalid UTF-8 in the strings of r that can reach
+// machine state, as encoding/json would, so snapshots preserve state.
+func validResult(r Result) Result {
+	if r.Headers != nil {
+		h := make(map[string][]string, len(r.Headers))
+		for _, name := range slices.Sorted(maps.Keys(r.Headers)) {
+			k := strings.ToValidUTF8(name, "\uFFFD")
+			for _, v := range r.Headers[name] {
+				h[k] = append(h[k], strings.ToValidUTF8(v, "\uFFFD"))
+			}
+		}
+		r.Headers = h
+	}
+	r.URL = strings.ToValidUTF8(r.URL, "\uFFFD")
+	r.Err = strings.ToValidUTF8(r.Err, "\uFFFD")
+	return r
 }
 
 // scope is the expression scope of frame f.

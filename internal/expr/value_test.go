@@ -33,6 +33,7 @@ func TestNormalize(t *testing.T) {
 		{"nan", math.NaN(), nil, true},
 		{"chan", make(chan int), nil, true},
 		{"func in map", map[string]any{"f": func() {}}, nil, true},
+		{"invalid utf-8", []any{"a\xffb", map[string]any{"k\xff": "v\xff"}}, []any{"a\uFFFDb", map[string]any{"k\uFFFD": "v\uFFFD"}}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -84,6 +85,9 @@ func TestDecodeBody(t *testing.T) {
 		{"empty body", "application/json", ``, nil},
 		{"empty body text", "text/plain", ``, nil},
 		{"bad content type", ";;;", `{"a":1}`, `{"a":1}`},
+		{"invalid utf-8 text", "text/plain", "a\xffb", "a\uFFFDb"},
+		{"invalid utf-8 not json", "", "a\xffb", "a\uFFFDb"},
+		{"invalid utf-8 json string", "application/json", "\"a\xffb\"", "a\uFFFDb"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

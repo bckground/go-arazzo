@@ -257,6 +257,24 @@ var scenarios = []scenario{
 		trace:   []string{"remote/r#1"},
 	},
 	{
+		name: "invalid UTF-8 in results", workflow: "w", src: head10 + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: loginUser
+        outputs: {body: $response.body, header: $response.header.X-Bad}
+      - {stepId: b, operationId: loginUser}
+    outputs:
+      body: $steps.a.outputs.body
+      header: $steps.a.outputs.header
+`,
+		results: []engine.Result{
+			{Status: 200, ContentType: "text/plain", Body: []byte("a\xffb"), Headers: map[string][]string{"X-Bad": {"c\xffd"}}},
+			jsonResult(200, `{}`),
+		},
+		trace: []string{"w/a#1", "w/b#1"},
+	},
+	{
 		name: "loop guard: no effect", workflow: "w", src: head10 + `workflows:
   - workflowId: w
     steps:` + effectFreeLoop,

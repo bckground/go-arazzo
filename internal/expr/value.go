@@ -27,8 +27,10 @@ var ErrUnsupported = errors.New("unsupported")
 // Normalize converts any Go value into the value model (numbers become json.Number).
 func Normalize(v any) (any, error) {
 	switch x := v.(type) {
-	case nil, bool, string, json.Number:
+	case nil, bool, json.Number:
 		return x, nil
+	case string:
+		return validUTF8(x), nil
 	case []any:
 		out := make([]any, len(x))
 		for i, e := range x {
@@ -46,7 +48,7 @@ func Normalize(v any) (any, error) {
 			if err != nil {
 				return nil, err
 			}
-			out[k] = n
+			out[validUTF8(k)] = n
 		}
 		return out, nil
 	}
@@ -88,5 +90,10 @@ func DecodeBody(contentType string, body []byte) any {
 			return v
 		}
 	}
-	return string(body)
+	return validUTF8(string(body))
+}
+
+// validUTF8 replaces invalid UTF-8 as encoding/json does, so values survive JSON round trips.
+func validUTF8(s string) string {
+	return strings.ToValidUTF8(s, "\uFFFD")
 }
