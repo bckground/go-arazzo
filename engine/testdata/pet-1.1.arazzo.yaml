@@ -1,0 +1,58 @@
+arazzo: 1.1.0
+$self: pet-1.1.arazzo.yaml
+info:
+  title: Pet purchase
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: loginUserAndBuyPet
+    inputs:
+      type: object
+      required: [username, password]
+      properties:
+        username: {type: string}
+        password: {type: string}
+    steps:
+      - stepId: loginStep
+        operationId: $sourceDescriptions.petstore.loginUser
+        parameters:
+          - {name: username, in: query, value: $inputs.username}
+          - {name: password, in: query, value: $inputs.password}
+        successCriteria:
+          - condition: $statusCode == 200
+        outputs:
+          sessionToken: $response.body
+      - stepId: getPetStep
+        operationPath: '{$sourceDescriptions.petstore.url}#/paths/~1pet~1findByStatus/get'
+        timeout: 6000
+        parameters:
+          - {name: status, in: query, value: available}
+          - {name: Authorization, in: header, value: 'Bearer {$steps.loginStep.outputs.sessionToken}'}
+        successCriteria:
+          - condition: $statusCode == 200
+          - condition: $response.body#/0/status == 'available'
+        outputs:
+          petId: $response.body#/0/id
+          petName:
+            context: $response.body
+            selector: $[0].name
+            type: jsonpath
+      - stepId: addPetStep
+        operationId: $sourceDescriptions.petstore.addPet
+        parameters:
+          - {name: X-Origin, in: header, value: $self}
+        requestBody:
+          payload:
+            id: $steps.getPetStep.outputs.petId
+            name: 'copy of {$steps.getPetStep.outputs.petName}'
+            owner: $inputs.username
+        successCriteria:
+          - condition: $statusCode == 200
+        outputs:
+          created: $response.body#/id
+    outputs:
+      petId: $steps.getPetStep.outputs.petId
+      created: $steps.addPetStep.outputs.created

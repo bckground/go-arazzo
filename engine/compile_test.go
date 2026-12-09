@@ -1,0 +1,506 @@
+package engine_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/bckground/go-arazzo/engine"
+)
+
+const head10 = `arazzo: 1.0.1
+info: {title: t, version: "1"}
+sourceDescriptions:
+  - {name: petstore, url: ./petstore.openapi.yaml, type: openapi}
+`
+
+const head11 = `arazzo: 1.1.0
+info: {title: t, version: "1"}
+sourceDescriptions:
+  - {name: petstore, url: ./petstore.openapi.yaml, type: openapi}
+`
+
+func TestCompileConfig(t *testing.T) {
+	doc := loadDoc(t, "pet-1.0.arazzo.yaml")
+	for _, cfg := range []engine.Config{{}, {MaxRetryDelay: -1}} {
+		_, err := engine.Compile(context.Background(), doc, "loginUserAndRetrievePet", cfg)
+		var ce *engine.ConfigError
+		if !errors.As(err, &ce) || ce.Field != "MaxRetryDelay" {
+			t.Errorf("Compile(%v) = %v, want ConfigError on MaxRetryDelay", cfg, err)
+		}
+	}
+}
+
+func TestCompileErrors(t *testing.T) {
+	tests := []struct {
+		name        string
+		src         string
+		workflow    string
+		want        string // substring of the error
+		unsupported bool
+		finding     engine.Finding // Workflow, Step and Field must match when set
+	}{
+		{
+			name: "library validation",
+			src: head10 + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: loginUser
+        operationPath: '{$sourceDescriptions.petstore.url}#/paths/~1user~1login/get'
+`,
+			want: "only one of",
+		},
+		{
+			name: "source validation",
+			src: head10 + `workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, operationId: nope}
+`,
+			want: "nope",
+		},
+		{
+			name: "unknown workflow",
+			src: head10 + `workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, operationId: loginUser}
+`,
+			workflow: "other",
+			want:     "other",
+			finding:  engine.Finding{Workflow: "other"},
+		},
+		{
+			name: "workflow step",
+			src: head10 + `workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, workflowId: v}
+  - workflowId: v
+    steps:
+      - {stepId: b, operationId: loginUser}
+`,
+			want: "workflow steps", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "workflowId"},
+		},
+		{
+			name: "asyncapi step",
+			src: `arazzo: 1.1.0
+info: {title: t, version: "1"}
+sourceDescriptions:
+  - {name: orders, url: ./orders.asyncapi.yaml, type: asyncapi}
+workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, operationId: placeOrder, action: send}
+`,
+			want: "AsyncAPI", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "action"},
+		},
+		{
+			name: "step success action",
+			src: head10 + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: loginUser
+        onSuccess:
+          - {name: done, type: end}
+`,
+			want: "actions", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "onSuccess"},
+		},
+		{
+			name: "step failure action",
+			src: head10 + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: loginUser
+        onFailure:
+          - {name: stop, type: end}
+`,
+			want: "actions", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "onFailure"},
+		},
+		{
+			name: "workflow actions",
+			src: head10 + `workflows:
+  - workflowId: w
+    successActions:
+      - {name: done, type: end}
+    failureActions:
+      - {name: stop, type: end}
+    steps:
+      - {stepId: a, operationId: loginUser}
+`,
+			want: "actions", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Field: "failureActions"},
+		},
+		{
+			name: "workflow dependsOn",
+			src: head10 + `workflows:
+  - workflowId: w
+    dependsOn: [v]
+    steps:
+      - {stepId: a, operationId: loginUser}
+  - workflowId: v
+    steps:
+      - {stepId: b, operationId: loginUser}
+`,
+			want: "dependsOn", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Field: "dependsOn"},
+		},
+		{
+			name: "step dependsOn",
+			src: head11 + `workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, operationId: loginUser}
+      - {stepId: b, operationId: loginUser, dependsOn: [a]}
+`,
+			want: "dependsOn", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Step: "b", Field: "dependsOn"},
+		},
+		{
+			name: "payload replacements",
+			src: head10 + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: addPet
+        requestBody:
+          payload: {name: x}
+          replacements:
+            - {target: /name, value: y}
+`,
+			want: "replacements", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "requestBody.replacements"},
+		},
+		{
+			name: "xpath criterion",
+			src: head10 + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: loginUser
+        successCriteria:
+          - {context: $response.body, condition: /a, type: xpath}
+`,
+			want: "xpath", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "successCriteria[0]"},
+		},
+		{
+			name: "bad embedded expression",
+			src: head10 + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: addPet
+        requestBody:
+          payload: {name: 'x {$steps.a}'}
+`,
+			want:    "payload",
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "requestBody.payload"},
+		},
+		{
+			name: "bad output expression",
+			src: head10 + `workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, operationId: loginUser}
+    outputs:
+      x: $steps.a.nope.x
+`,
+			want:    "outputs",
+			finding: engine.Finding{Workflow: "w", Field: "outputs.x"},
+		},
+		{
+			name: "undefined security scheme",
+			src: `arazzo: 1.0.1
+info: {title: t, version: "1"}
+sourceDescriptions:
+  - {name: store, url: ./store.openapi.yaml, type: openapi}
+workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, operationId: undefinedScheme}
+`,
+			want:    "missing",
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "operationId"},
+		},
+		{
+			name: "source not loaded",
+			src: `arazzo: 1.0.1
+info: {title: t, version: "1"}
+sourceDescriptions:
+  - {name: gone, url: ./gone.openapi.yaml, type: openapi}
+workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, operationId: anything}
+`,
+			want:    "gone",
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "operationId"},
+		},
+		{
+			name: "workflow parameter without in",
+			src: head10 + `workflows:
+  - workflowId: w
+    parameters:
+      - {name: trace, value: x}
+    steps:
+      - {stepId: a, operationId: loginUser}
+`,
+			want:    "in",
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "parameters"},
+		},
+		{
+			name: "external inputs schema reference",
+			src: head10 + `workflows:
+  - workflowId: w
+    inputs:
+      $ref: ./elsewhere.json
+    steps:
+      - {stepId: a, operationId: loginUser}
+`,
+			want:    "inputs",
+			finding: engine.Finding{Workflow: "w", Field: "inputs"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			wf := tt.workflow
+			if wf == "" {
+				wf = "w"
+			}
+			_, err := engine.Compile(context.Background(), inlineDoc(t, tt.src), wf, testConfig)
+			var ce *engine.CompileError
+			if !errors.As(err, &ce) {
+				t.Fatalf("err = %v, want *CompileError", err)
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %q, want it to contain %q", err, tt.want)
+			}
+			if got := errors.Is(err, engine.ErrUnsupported); got != tt.unsupported {
+				t.Errorf("errors.Is(ErrUnsupported) = %v, want %v", got, tt.unsupported)
+			}
+			if tt.finding != (engine.Finding{}) && !hasFinding(ce, tt.finding) {
+				t.Errorf("no finding at %s/%s/%s in %+v", tt.finding.Workflow, tt.finding.Step, tt.finding.Field, ce.Findings)
+			}
+		})
+	}
+}
+
+func hasFinding(ce *engine.CompileError, want engine.Finding) bool {
+	for _, f := range ce.Findings {
+		if f.Workflow == want.Workflow && f.Step == want.Step && f.Field == want.Field {
+			return true
+		}
+	}
+	return false
+}
+
+func TestCompileIgnoresUnreachableWorkflows(t *testing.T) {
+	doc := inlineDoc(t, head10+`workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, operationId: loginUser}
+  - workflowId: v
+    steps:
+      - {stepId: b, workflowId: w}
+`)
+	compile(t, doc, "w")
+}
+
+func TestRequirements(t *testing.T) {
+	doc := inlineDoc(t, `arazzo: 1.0.1
+info: {title: t, version: "1"}
+sourceDescriptions:
+  - {name: store, url: ./store.openapi.yaml, type: openapi}
+  - {name: petstore, url: ./petstore.openapi.yaml, type: openapi}
+  - {name: unused, url: ./petstore.openapi.yaml, type: openapi}
+workflows:
+  - workflowId: w
+    steps:
+      - {stepId: login, operationId: $sourceDescriptions.petstore.loginUser}
+      - stepId: find
+        operationId: $sourceDescriptions.petstore.findPetsByStatus
+        parameters: [{name: status, in: query, value: sold}]
+      - {stepId: add, operationId: $sourceDescriptions.petstore.addPet}
+      - stepId: get
+        operationId: $sourceDescriptions.store.getOrder
+        parameters: [{name: id, in: path, value: o1}]
+`)
+	got := compile(t, doc, "w").Requirements()
+	want := []engine.Requirement{
+		{Source: "petstore", Type: engine.SourceOpenAPI, Security: []engine.SecurityScheme{
+			{Key: "api_key", Type: "apiKey", In: "header", Name: "api_key"},
+			{Key: "petstore_auth", Type: "oauth2", Scopes: []string{"read:pets", "write:pets"}},
+		}},
+		{Source: "store", Type: engine.SourceOpenAPI, Security: []engine.SecurityScheme{
+			{Key: "bearer", Type: "http", Scheme: "bearer", BearerFormat: "JWT"},
+			{Key: "mtls", Type: "mutualTLS"},
+		}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("requirements:\n got %+v\nwant %+v", got, want)
+	}
+
+	got[0].Security[0].Key = "mutated"
+	if again := compile(t, doc, "w").Requirements(); again[0].Security[0].Key != "api_key" {
+		t.Error("Requirements shares state with its caller")
+	}
+}
+
+func TestRequirementsNoSecurity(t *testing.T) {
+	doc := inlineDoc(t, head10+`workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, operationId: loginUser}
+`)
+	want := []engine.Requirement{{Source: "petstore", Type: engine.SourceOpenAPI}}
+	if got := compile(t, doc, "w").Requirements(); !reflect.DeepEqual(got, want) {
+		t.Errorf("requirements = %+v, want %+v", got, want)
+	}
+}
+
+func TestCallSecurity(t *testing.T) {
+	apiKey := engine.SecurityScheme{Key: "api_key", Type: "apiKey", In: "header", Name: "api_key"}
+	tests := []struct {
+		operation, params string
+		want              []engine.SecurityRequirement
+	}{
+		{"loginUser", "[]", nil},
+		{"getPetById", "[{name: petId, in: path, value: 1}]", []engine.SecurityRequirement{{apiKey}}},
+		{"findPetsByStatus", "[{name: status, in: query, value: sold}]", []engine.SecurityRequirement{
+			{{Key: "petstore_auth", Type: "oauth2", Scopes: []string{"read:pets"}}},
+			{apiKey},
+		}},
+		{"addPet", "[]", []engine.SecurityRequirement{{
+			{Key: "petstore_auth", Type: "oauth2", Scopes: []string{"write:pets", "read:pets"}},
+			apiKey,
+		}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.operation, func(t *testing.T) {
+			doc := inlineDoc(t, head10+`workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: `+tt.operation+`
+        parameters: `+tt.params+`
+`)
+			call := firstCall(t, compile(t, doc, "w"), nil)
+			if !reflect.DeepEqual(call.Security, tt.want) {
+				t.Errorf("security:\n got %+v\nwant %+v", call.Security, tt.want)
+			}
+		})
+	}
+}
+
+func TestOperationResolution(t *testing.T) {
+	tests := []struct {
+		name, target, params string
+		want                 engine.Operation
+	}{
+		{"bare operationId", "operationId: getPetById", "[{name: petId, in: path, value: 1}]", engine.Operation{ID: "getPetById", Method: "GET", Path: "/pet/{petId}"}},
+		{"qualified operationId", "operationId: $sourceDescriptions.petstore.addPet", "[]", engine.Operation{ID: "addPet", Method: "POST", Path: "/pet"}},
+		{"operationPath", `operationPath: '{$sourceDescriptions.petstore.url}#/paths/~1pet/put'`, "[]", engine.Operation{ID: "updatePet", Method: "PUT", Path: "/pet"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := inlineDoc(t, head10+`workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        `+tt.target+`
+        parameters: `+tt.params+`
+        requestBody:
+          payload: {}
+`)
+			call := firstCall(t, compile(t, doc, "w"), nil)
+			if call.Operation != tt.want || call.Source != "petstore" || call.Kind != engine.KindHTTP {
+				t.Errorf("call = %+v, want operation %+v on petstore", call, tt.want)
+			}
+		})
+	}
+}
+
+func TestParameterMerge(t *testing.T) {
+	doc := inlineDoc(t, head10+`components:
+  parameters:
+    page: {name: page, in: query, value: 1}
+workflows:
+  - workflowId: w
+    inputs:
+      type: object
+      properties:
+        trace: {type: string}
+        missing: {type: string}
+    parameters:
+      - {name: X-Trace, in: header, value: $inputs.trace}
+      - {name: status, in: query, value: sold}
+      - {name: x-shared, in: header, value: wf}
+      - {name: X-Absent, in: header, value: $inputs.missing}
+    steps:
+      - stepId: a
+        operationId: findPetsByStatus
+        parameters:
+          - {name: status, in: query, value: available}
+          - {name: X-Shared, in: header, value: step}
+          - reference: $components.parameters.page
+            value: 2
+          - {name: limit, in: query, value: $inputs.missing}
+`)
+	call := firstCall(t, compile(t, doc, "w"), map[string]any{"trace": "t1"})
+	want := []engine.Parameter{
+		{Name: "status", In: "query", Value: "available"},
+		{Name: "X-Shared", In: "header", Value: "step"},
+		{Name: "page", In: "query", Value: json.Number("2")},
+		{Name: "X-Trace", In: "header", Value: "t1"},
+	}
+	if !reflect.DeepEqual(call.Parameters, want) {
+		t.Errorf("parameters:\n got %+v\nwant %+v", call.Parameters, want)
+	}
+}
+
+func TestContentType(t *testing.T) {
+	tests := []struct {
+		operation, contentType, want string
+	}{
+		{"placeOrder", "", "application/vnd.order+json"},
+		{"addPet", "", "application/json"},
+		{"updatePet", "", "application/x-www-form-urlencoded"},
+		{"postInventory", "", "application/json"},
+		{"updatePet", "text/plain", "text/plain"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.operation+" "+tt.contentType, func(t *testing.T) {
+			ct := ""
+			if tt.contentType != "" {
+				ct = "contentType: " + tt.contentType
+			}
+			doc := inlineDoc(t, head10+`workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: `+tt.operation+`
+        requestBody:
+          `+ct+`
+          payload: {n: 1}
+`)
+			call := firstCall(t, compile(t, doc, "w"), nil)
+			if call.Body == nil || call.Body.ContentType != tt.want {
+				t.Fatalf("body = %+v, want content type %q", call.Body, tt.want)
+			}
+			if !reflect.DeepEqual(call.Body.Payload, map[string]any{"n": json.Number("1")}) {
+				t.Errorf("payload = %#v", call.Body.Payload)
+			}
+		})
+	}
+}

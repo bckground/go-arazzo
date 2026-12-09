@@ -1,0 +1,82 @@
+openapi: 3.1.0
+info:
+  title: Petstore
+  version: "1"
+servers:
+  - url: https://petstore.test/v1
+security:
+  - api_key: []
+paths:
+  /user/login:
+    get:
+      operationId: loginUser
+      security: []
+      parameters:
+        - {name: username, in: query, schema: {type: string}}
+        - {name: password, in: query, schema: {type: string}}
+      responses:
+        "200": {description: ok}
+  /pet/findByStatus:
+    get:
+      operationId: findPetsByStatus
+      security:
+        - petstore_auth: [read:pets]
+        - api_key: []
+      parameters:
+        - {name: status, in: query, required: true, schema: {type: string}}
+      responses:
+        "200": {description: ok}
+  /pet/{petId}:
+    parameters:
+      - {name: petId, in: path, required: true, schema: {type: integer}}
+    get:
+      operationId: getPetById
+      responses:
+        "200": {description: ok}
+  /pet:
+    post:
+      operationId: addPet
+      security:
+        - petstore_auth: [write:pets, read:pets]
+          api_key: []
+      requestBody:
+        content:
+          application/xml: {schema: {type: object}}
+          application/json: {schema: {type: object}}
+      responses:
+        "200": {description: ok}
+    put:
+      operationId: updatePet
+      requestBody:
+        content:
+          application/x-www-form-urlencoded: {schema: {type: object}}
+          text/plain: {schema: {type: string}}
+      responses:
+        "200": {description: ok}
+  /store/order:
+    post:
+      operationId: placeOrder
+      requestBody:
+        content:
+          application/vnd.order+json: {schema: {type: object}}
+      responses:
+        "200": {description: ok}
+  /store/inventory:
+    post:
+      operationId: postInventory
+      responses:
+        "200": {description: ok}
+components:
+  securitySchemes:
+    api_key:
+      type: apiKey
+      name: api_key
+      in: header
+    petstore_auth:
+      type: oauth2
+      flows:
+        implicit:
+          authorizationUrl: https://petstore.test/oauth
+          scopes:
+            read:pets: read
+            write:pets: write

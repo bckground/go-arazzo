@@ -1,0 +1,39 @@
+arazzo: 1.0.1
+info:
+  title: Pet retrieval
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: loginUserAndRetrievePet
+    inputs:
+      type: object
+      required: [username, password]
+      properties:
+        username: {type: string}
+        password: {type: string}
+    steps:
+      - stepId: loginStep
+        operationId: loginUser
+        parameters:
+          - {name: username, in: query, value: $inputs.username}
+          - {name: password, in: query, value: $inputs.password}
+        successCriteria:
+          - condition: $statusCode == 200
+        outputs:
+          tokenExpires: $response.header.X-Expires-After
+          sessionToken: $response.body
+      - stepId: getPetStep
+        operationPath: '{$sourceDescriptions.petstore.url}#/paths/~1pet~1findByStatus/get'
+        parameters:
+          - {name: status, in: query, value: available}
+          - {name: Authorization, in: header, value: $steps.loginStep.outputs.sessionToken}
+        successCriteria:
+          - condition: $statusCode == 200
+        outputs:
+          availablePets: $response.body
+    outputs:
+      available: $steps.getPetStep.outputs.availablePets
+      expires: $steps.loginStep.outputs.tokenExpires
