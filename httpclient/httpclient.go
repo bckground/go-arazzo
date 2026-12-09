@@ -1,0 +1,165 @@
+// Package httpclient performs engine calls over HTTP against an OpenAPI described API.
+package httpclient
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+
+	"github.com/bckground/go-arazzo/engine"
+	"github.com/speakeasy-api/openapi/openapi"
+)
+
+// ErrSecretNotFound is returned by a SecretFunc or CertificateFunc that has no value for a key.
+var ErrSecretNotFound = errors.New("secret not found")
+
+// SecretFunc returns the secret stored under a security scheme name.
+type SecretFunc func(ctx context.Context, key string) (string, error)
+
+// CertificateFunc returns the client certificate for a mutualTLS scheme name.
+type CertificateFunc func(ctx context.Context, key string) (*tls.Certificate, error)
+
+type options struct {
+	baseURL string
+	client  *http.Client
+	secrets SecretFunc
+	certs   CertificateFunc
+}
+
+// Option configures a Client.
+type Option func(*options)
+
+// WithBaseURL overrides the document's servers.
+func WithBaseURL(u string) Option { return func(o *options) { o.baseURL = u } }
+
+// WithHTTPClient sets the underlying HTTP client.
+func WithHTTPClient(c *http.Client) Option { return func(o *options) { o.client = c } }
+
+// WithSecrets sets the secret lookup.
+func WithSecrets(f SecretFunc) Option { return func(o *options) { o.secrets = f } }
+
+// WithCertificates sets the client certificate lookup for mutualTLS schemes.
+func WithCertificates(f CertificateFunc) Option { return func(o *options) { o.certs = f } }
+
+// Client implements engine.Client over HTTP.
+type Client struct {
+	doc     *openapi.OpenAPI
+	baseURL string
+	hc      *http.Client
+	secrets SecretFunc
+	certs   CertificateFunc
+
+	mu   sync.Mutex
+	mtls map[string]*http.Client
+}
+
+var _ engine.Client = (*Client)(nil)
+
+// New returns a Client for doc.
+func New(doc *openapi.OpenAPI, opts ...Option) (*Client, error) {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
+	base := o.baseURL
+	if base == "" {
+		base = serverURL(doc)
+	}
+	if base == "" {
+		return nil, errors.New("httpclient: no base URL: set WithBaseURL or declare a server")
+	}
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return nil, fmt.Errorf("httpclient: base URL %q is not absolute", base)
+	}
+	hc := o.client
+	if hc == nil {
+		hc = &http.Client{}
+	}
+	c := &Client{
+		doc:     doc,
+		baseURL: strings.TrimRight(base, "/"),
+		hc:      hc,
+		secrets: o.secrets,
+		certs:   o.certs,
+		mtls:    map[string]*http.Client{},
+	}
+	if declaresMutualTLS(doc) {
+		if _, err := c.baseTransport(); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+func serverURL(doc *openapi.OpenAPI) string {
+	servers := doc.GetServers()
+	if len(servers) == 0 {
+		return ""
+	}
+	s := servers[0]
+	u := s.GetURL()
+	if vars := s.GetVariables(); vars != nil {
+		for name, v := range vars.All() {
+			u = strings.ReplaceAll(u, "{"+name+"}", v.GetDefault())
+		}
+	}
+	return u
+}
+
+func declaresMutualTLS(doc *openapi.OpenAPI) bool {
+	schemes := doc.GetComponents().GetSecuritySchemes()
+	if schemes == nil {
+		return false
+	}
+	for _, ref := range schemes.All() {
+		if s := ref.GetObject(); s != nil && s.GetType() == openapi.SecuritySchemeTypeMutualTLS {
+			return true
+		}
+	}
+	return false
+}
+
+// Do performs call.
+func (c *Client) Do(ctx context.Context, call engine.Call) (engine.Result, error) {
+	req, err := c.buildRequest(ctx, call)
+	if err != nil {
+		return engine.Result{}, err
+	}
+	hc := c.hc
+	if len(call.Security) > 0 {
+		sec, err := c.resolveSecurity(ctx, call.Security)
+		if err != nil {
+			return engine.Result{}, err
+		}
+		sec.apply(req)
+		if sec.mtlsKey != "" {
+			if hc, err = c.mutualTLSClient(sec.mtlsKey); err != nil {
+				return engine.Result{}, err
+			}
+		}
+	}
+	req.commit()
+	resp, err := hc.Do(req.Request)
+	if err != nil {
+		return engine.Result{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return engine.Result{}, err
+	}
+	return engine.Result{
+		Status:      resp.StatusCode,
+		Headers:     resp.Header,
+		Body:        body,
+		ContentType: resp.Header.Get("Content-Type"),
+		URL:         resp.Request.URL.String(),
+	}, nil
+}
