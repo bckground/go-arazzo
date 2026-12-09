@@ -1,6 +1,7 @@
 package expr
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -8,6 +9,8 @@ import (
 	"github.com/speakeasy-api/jsonpath/pkg/jsonpath"
 	"github.com/speakeasy-api/openapi/jsonpointer"
 )
+
+var errNoMatch = errors.New("jsonpath matched nothing")
 
 // ReplacementSpec describes a payload replacement.
 type ReplacementSpec struct {
@@ -72,7 +75,11 @@ func (r *replacement) Apply(payload any, sc *Scope) (any, error) {
 	if r.isPath {
 		return r.applyPath(root, val)
 	}
-	return setPointer(root, r.tokens, val)
+	out, err := setPointer(root, r.tokens, val)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (r *replacement) applyPath(root, val any) (any, error) {

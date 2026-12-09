@@ -15,8 +15,8 @@ func checkJSONPathVersion(tv string) error {
 type selector struct {
 	ctx     *expression
 	path    jsonPath // jsonpath
-	pointer *template
-	pointed bool // true for jsonpointer
+	pointer string   // jsonpointer
+	pointed bool
 }
 
 // ParseSelector compiles a selector. ErrUnsupported: xpath, non-RFC-9535 jsonpath.
@@ -39,26 +39,21 @@ func ParseSelector(spec SelectorSpec, v Version) (Value, error) {
 		return nil, fmt.Errorf("selector context: %w", err)
 	}
 	if s.pointed {
-		if s.pointer, err = parseTemplate(spec.Selector, v); err != nil {
+		if err = validPointer(spec.Selector); err != nil {
 			return nil, err
 		}
-		if !s.pointer.hasExpr() {
-			if err = validPointer(spec.Selector); err != nil {
-				return nil, err
-			}
+		s.pointer = spec.Selector
+	} else {
+		p, err := compileJSONPath(spec.Selector)
+		if err != nil {
+			return nil, err
 		}
-	} else if s.path, err = parseJSONPath(spec.Selector, v); err != nil {
-		return nil, err
+		s.path = jsonPath{fixed: p}
 	}
 	return s, nil
 }
 
-func (s *selector) StepRefs() []string {
-	if s.pointed {
-		return mergeRefs(s.ctx.StepRefs(), s.pointer.stepRefs())
-	}
-	return mergeRefs(s.ctx.StepRefs(), s.path.stepRefs())
-}
+func (s *selector) StepRefs() []string { return s.ctx.StepRefs() }
 
 func (s *selector) Eval(sc *Scope) any {
 	ctx := s.ctx.Eval(sc)
@@ -66,7 +61,7 @@ func (s *selector) Eval(sc *Scope) any {
 		return nil
 	}
 	if s.pointed {
-		return pointerTarget(ctx, s.pointer.eval(sc))
+		return pointerTarget(ctx, s.pointer)
 	}
 	vals, err := s.path.queryValues(sc, ctx)
 	switch {

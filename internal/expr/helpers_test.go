@@ -25,6 +25,7 @@ func testScope() *Scope {
 			"a":    map[string]any{"b": "nested", "c": "other"},
 			"big":  big,
 			"flag": true,
+			"huge": num("1e1000001"),
 			"nil":  nil,
 		},
 		Steps: map[string]map[string]any{
@@ -54,6 +55,7 @@ func testScope() *Scope {
 				"count": num("2"),
 				"ok":    true,
 				"name":  "Widget",
+				"huge":  num("1e1000001"),
 				"nums":  []any{num("1"), num("2"), num("3")},
 			},
 		},

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // Value compiles an arbitrary value: strings are templates. A string that
@@ -140,8 +141,12 @@ func selectorShape(m map[string]any) (SelectorSpec, bool) {
 
 func parseString(s string, ver Version) (Value, error) {
 	if strings.HasPrefix(s, "$") {
-		if e, err := parseExpression(s, ver, false); err == nil {
+		e, err := parseExpression(s, ver, false)
+		if err == nil {
 			return e, nil
+		}
+		if knownRoots[leadingWord(s[1:])] {
+			return nil, err
 		}
 	}
 	t, err := parseTemplate(s, ver)
@@ -151,10 +156,21 @@ func parseString(s string, ver Version) (Value, error) {
 	if !t.hasExpr() {
 		return literal{s}, nil
 	}
-	if len(t.parts) == 1 {
-		return t.parts[0].ex, nil
-	}
 	return embedded{t}, nil
+}
+
+var knownRoots = map[string]bool{
+	"url": true, "method": true, "statusCode": true, "request": true, "response": true, "message": true,
+	"inputs": true, "outputs": true, "steps": true, "workflows": true, "sourceDescriptions": true,
+	"components": true, "self": true,
+}
+
+func leadingWord(s string) string {
+	end := strings.IndexFunc(s, func(r rune) bool { return !unicode.IsLetter(r) })
+	if end < 0 {
+		return s
+	}
+	return s[:end]
 }
 
 type tpart struct {

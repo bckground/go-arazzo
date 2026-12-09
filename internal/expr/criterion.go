@@ -23,7 +23,14 @@ type Criterion interface {
 func ParseCriterion(spec CriterionSpec, v Version) (Criterion, error) {
 	switch spec.Type {
 	case "", "simple":
-		return parseSimple(spec.Condition, v)
+		var ctx *expression
+		if spec.Context != "" {
+			var err error
+			if ctx, err = criterionContext(spec, v); err != nil {
+				return nil, err
+			}
+		}
+		return parseSimple(spec.Condition, ctx, v)
 	case "regex":
 		ctx, err := criterionContext(spec, v)
 		if err != nil {
@@ -55,7 +62,7 @@ func ParseCriterion(spec CriterionSpec, v Version) (Criterion, error) {
 
 func criterionContext(spec CriterionSpec, v Version) (*expression, error) {
 	if spec.Context == "" {
-		return nil, fmt.Errorf("%s criterion requires a context", spec.Type)
+		return nil, fmt.Errorf("%q criterion requires a context", spec.Type)
 	}
 	e, err := parseExpression(spec.Context, v, false)
 	if err != nil {

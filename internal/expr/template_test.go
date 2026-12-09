@@ -19,7 +19,9 @@ func TestParseValueEval(t *testing.T) {
 		{"unclosed brace", "a {$inputs.name", V10, "a {$inputs.name"},
 		{"whole expression typed", "$inputs.n", V10, num("3")},
 		{"whole expression map", "$inputs.obj", V11, map[string]any{"a": "x", "list": []any{num("1"), num("2")}}},
-		{"whole braced typed", "{$inputs.n}", V10, num("3")},
+		{"whole braced is embedding", "{$inputs.n}", V10, "3"},
+		{"dollar number literal", "$5.00", V10, "$5.00"},
+		{"unknown root literal", "$foo.bar", V11, "$foo.bar"},
 		{"whole unresolved", "$inputs.nope", V10, nil},
 		{"embed string", "hi {$inputs.name}!", V10, "hi Ada!"},
 		{"embed number", "n={$inputs.n}", V11, "n=3"},
@@ -29,7 +31,7 @@ func TestParseValueEval(t *testing.T) {
 		{"embed slice", "l={$response.body#/nums}", V10, "l=[1,2,3]"},
 		{"embed string unescaped", "{$inputs.html}!", V10, "<a&b>!"},
 		{"embed two", "{$inputs.name}-{$steps.s1.outputs.token}", V10, "Ada-tok"},
-		{"embed pointer", "{$inputs.obj#/a}-z", V10, "x-z"},
+		{"embed pointer", "{$inputs.obj#/a}-z", V11, "x-z"},
 		{"list", []any{"$inputs.name", 1}, V10, []any{"Ada", num("1")}},
 		{"map", map[string]any{"k": "{$inputs.name}!", "n": []any{"$inputs.n"}}, V10,
 			map[string]any{"k": "Ada!", "n": []any{num("3")}}},
@@ -66,14 +68,28 @@ func TestParseValueLiteralIsolation(t *testing.T) {
 func TestParseValueErrors(t *testing.T) {
 	for _, in := range []any{
 		"{$bogus}",
+		"$steps.login.output.token",
+		"$response.body.count",
+		"$self",
+		"$inputs",
+		"$components.parameters.p",
 		"a {$inputs} b",
 		"{$response.body.count}",
 		map[string]any{"k": "{$bogus}"},
 		[]any{"{$bogus}"},
+		make(chan int),
+	} {
+		if _, err := ParseValue(in, V10); err == nil {
+			t.Errorf("%#v: want error", in)
+		}
+	}
+}
+
+func TestParseValueSelectorErrors(t *testing.T) {
+	for _, in := range []any{
 		map[string]any{"context": "$response.body", "selector": "$.a", "type": "xpath"},
 		map[string]any{"context": "$response.body", "selector": "$.a", "type": "nope"},
 		map[string]any{"context": "nope", "selector": "$.a", "type": "jsonpath"},
-		make(chan int),
 	} {
 		if _, err := ParseValue(in, V11); err == nil {
 			t.Errorf("%#v: want error", in)

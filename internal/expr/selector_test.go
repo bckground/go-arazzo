@@ -20,18 +20,14 @@ func TestSelector(t *testing.T) {
 		{"jsonpath none", SelectorSpec{Context: "$response.body", Selector: "$.nope", Type: "jsonpath"}, nil},
 		{"jsonpath structure", SelectorSpec{Context: "$response.body", Selector: "$.items[0]", Type: "jsonpath"},
 			map[string]any{"id": "7"}},
-		{"jsonpath embedded", SelectorSpec{Context: "$response.body", Selector: "$.items[?@.id == '{$inputs.id}'].id", Type: "jsonpath"}, "7"},
 		{"jsonpath nil context", SelectorSpec{Context: "$response.body#/nope", Selector: "$", Type: "jsonpath"}, nil},
-		{"jsonpath null node", SelectorSpec{Context: "$inputs", Selector: "$", Type: "jsonpath"}, nil},
+		{"jsonpath null node", SelectorSpec{Context: "$inputs.nil", Selector: "$", Type: "jsonpath"}, nil},
 		{"jsonpointer", SelectorSpec{Context: "$response.body", Selector: "/items/0/id", Type: "jsonpointer"}, "7"},
 		{"jsonpointer missing", SelectorSpec{Context: "$response.body", Selector: "/nope", Type: "jsonpointer"}, nil},
 		{"jsonpointer root", SelectorSpec{Context: "$statusCode", Selector: "", Type: "jsonpointer"}, num("200")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.name == "jsonpath null node" {
-				tt.spec.Context = "$inputs.nil"
-			}
 			s, err := ParseSelector(tt.spec, V11)
 			if err != nil {
 				t.Fatal(err)
@@ -41,9 +37,17 @@ func TestSelector(t *testing.T) {
 	}
 }
 
+func TestSelectorNoSubstitution(t *testing.T) {
+	s, err := ParseSelector(SelectorSpec{Context: "$response.body", Selector: "$.items[?@.id == '{$inputs.id}']", Type: "jsonpath"}, V11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEqual(t, s.Eval(testScope()), nil)
+}
+
 func TestSelectorStepRefs(t *testing.T) {
-	s, _ := ParseSelector(SelectorSpec{Context: "$steps.b.outputs.o", Selector: "$[?@ == '{$steps.a.outputs.x}']", Type: "jsonpath"}, V11)
-	assertEqual(t, s.StepRefs(), []string{"a", "b"})
+	s, _ := ParseSelector(SelectorSpec{Context: "$steps.b.outputs.o", Selector: "$", Type: "jsonpath"}, V11)
+	assertEqual(t, s.StepRefs(), []string{"b"})
 }
 
 func TestSelectorErrors(t *testing.T) {

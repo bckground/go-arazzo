@@ -44,11 +44,6 @@ func parseExpression(src string, ver Version, loose bool) (*expression, error) {
 		return nil, fmt.Errorf("expression %q contains invalid characters", src)
 	}
 	base, ptr, hasPtr := strings.Cut(src, "#")
-	if hasPtr {
-		if err := validPointer(ptr); err != nil {
-			return nil, fmt.Errorf("expression %q: %w", src, err)
-		}
-	}
 	parts := strings.Split(base, ".")
 	e := &expression{root: parts[0][1:], ptr: ptr, loose: loose}
 	need := func(n int) error {
@@ -58,7 +53,6 @@ func parseExpression(src string, ver Version, loose bool) (*expression, error) {
 		return nil
 	}
 	checked := base // the part handed to the library
-	var allowPtr bool
 	switch e.root {
 	case "url", "method", "statusCode", "self":
 		if loose {
@@ -71,7 +65,7 @@ func parseExpression(src string, ver Version, loose bool) (*expression, error) {
 		e.ref = parts[1]
 		switch e.ref {
 		case "body", "payload":
-			e.ref, allowPtr = "body", true
+			e.ref = "body"
 			if loose {
 				checked, e.tail = strings.Join(parts[:2], "."), parts[2:]
 			}
@@ -85,7 +79,7 @@ func parseExpression(src string, ver Version, loose bool) (*expression, error) {
 		if err := need(2); err != nil {
 			return nil, err
 		}
-		e.names, allowPtr = parts[1:], true
+		e.names = parts[1:]
 	case "steps":
 		if err := need(4); err != nil {
 			return nil, err
@@ -93,7 +87,7 @@ func parseExpression(src string, ver Version, loose bool) (*expression, error) {
 		if parts[2] != "outputs" {
 			return nil, fmt.Errorf("expression %q: expected $steps.<id>.outputs.<name>", src)
 		}
-		e.id, e.names, allowPtr = parts[1], parts[3:], true
+		e.id, e.names = parts[1], parts[3:]
 	case "workflows":
 		if err := need(4); err != nil {
 			return nil, err
@@ -101,7 +95,7 @@ func parseExpression(src string, ver Version, loose bool) (*expression, error) {
 		if parts[2] != "inputs" && parts[2] != "outputs" {
 			return nil, fmt.Errorf("expression %q: expected inputs or outputs", src)
 		}
-		e.id, e.io, e.names, allowPtr = parts[1], parts[2], parts[3:], true
+		e.id, e.io, e.names = parts[1], parts[2], parts[3:]
 	case "sourceDescriptions":
 		if err := need(3); err != nil {
 			return nil, err
@@ -110,8 +104,11 @@ func parseExpression(src string, ver Version, loose bool) (*expression, error) {
 	default:
 		return nil, fmt.Errorf("expression %q: unsupported root", src)
 	}
-	if hasPtr && (!allowPtr || len(e.tail) > 0) {
+	if hasPtr && len(e.tail) > 0 {
 		return nil, fmt.Errorf("expression %q: JSON pointer not allowed here", src)
+	}
+	if hasPtr {
+		checked += "#" + ptr
 	}
 	if slices.Contains(e.names, "") {
 		return nil, fmt.Errorf("expression %q has an empty name", src)

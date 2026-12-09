@@ -47,6 +47,19 @@ func TestNormalize(t *testing.T) {
 	}
 }
 
+func TestNormalizeErrorDeterministic(t *testing.T) {
+	in := map[string]any{
+		"a": make(chan int), "b": func() {}, "c": math.NaN(), "d": make(chan string),
+		"e": math.Inf(1), "f": complex(1, 2), "g": make(chan bool), "h": math.Inf(-1),
+	}
+	_, first := Normalize(in)
+	for range 50 {
+		if _, err := Normalize(in); err.Error() != first.Error() {
+			t.Fatalf("%v != %v", err, first)
+		}
+	}
+}
+
 func TestNormalizeCopies(t *testing.T) {
 	in := map[string]any{"a": []any{"x"}}
 	out, _ := Normalize(in)

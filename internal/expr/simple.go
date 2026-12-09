@@ -17,6 +17,7 @@ type node interface {
 }
 
 type simpleCriterion struct {
+	ctx  *expression // optional; a nil context fails the criterion
 	root node
 	refs []string
 }
@@ -24,12 +25,15 @@ type simpleCriterion struct {
 func (c simpleCriterion) StepRefs() []string { return c.refs }
 
 func (c simpleCriterion) Eval(sc *Scope) bool {
+	if c.ctx != nil && c.ctx.Eval(sc) == nil {
+		return false
+	}
 	v, err := c.root.eval(sc)
 	b, ok := v.(bool)
 	return err == nil && ok && b
 }
 
-func parseSimple(cond string, ver Version) (Criterion, error) {
+func parseSimple(cond string, ctx *expression, ver Version) (Criterion, error) {
 	p := &simpleParser{s: cond, ver: ver}
 	root, err := p.parseOr()
 	if err != nil {
@@ -43,7 +47,10 @@ func parseSimple(cond string, ver Version) (Criterion, error) {
 	for _, e := range p.exprs {
 		refs = append(refs, e.StepRefs())
 	}
-	return simpleCriterion{root, mergeRefs(refs...)}, nil
+	if ctx != nil {
+		refs = append(refs, ctx.StepRefs())
+	}
+	return simpleCriterion{ctx, root, mergeRefs(refs...)}, nil
 }
 
 type simpleParser struct {
@@ -314,6 +321,11 @@ func (c comparison) eval(sc *Scope) (any, error) {
 		return nil, err
 	}
 	a, b = coerce(a, b)
+	if x, ok := a.(json.Number); ok {
+		if y, ok := b.(json.Number); ok && (!parseable(x) || !parseable(y)) {
+			return nil, errors.New("number out of range")
+		}
+	}
 	switch c.op {
 	case "==":
 		return equal(a, b), nil
@@ -365,15 +377,29 @@ func coerce(a, b any) (any, any) {
 	return a, b
 }
 
-func rat(n json.Number) *big.Rat {
-	r, ok := new(big.Rat).SetString(string(n))
-	if !ok {
-		return new(big.Rat)
-	}
-	return r
+// maxExponent bounds the cost of exact comparison.
+const maxExponent = 1000
+
+func parseable(n json.Number) bool {
+	_, ok := rat(n)
+	return ok
 }
 
-func numCmp(a, b json.Number) int { return rat(a).Cmp(rat(b)) }
+func rat(n json.Number) (*big.Rat, bool) {
+	if i := strings.IndexAny(string(n), "eE"); i >= 0 {
+		exp, err := strconv.Atoi(string(n)[i+1:])
+		if err != nil || exp > maxExponent || exp < -maxExponent {
+			return nil, false
+		}
+	}
+	return new(big.Rat).SetString(string(n))
+}
+
+func numCmp(a, b json.Number) int {
+	x, _ := rat(a)
+	y, _ := rat(b)
+	return x.Cmp(y)
+}
 
 func equal(a, b any) bool {
 	switch x := a.(type) {
@@ -384,7 +410,7 @@ func equal(a, b any) bool {
 		return ok && x == y
 	case json.Number:
 		y, ok := b.(json.Number)
-		return ok && numCmp(x, y) == 0
+		return ok && parseable(x) && parseable(y) && numCmp(x, y) == 0
 	case string:
 		y, ok := b.(string)
 		return ok && strings.EqualFold(x, y)

@@ -83,8 +83,12 @@ func TestReplacementApplyErrors(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := r.Apply(tt.in, testScope()); err == nil {
+			got, err := r.Apply(tt.in, testScope())
+			if err == nil {
 				t.Error("want error")
+			}
+			if got != nil {
+				t.Errorf("result on error = %#v, want nil", got)
 			}
 		})
 	}

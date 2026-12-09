@@ -2,7 +2,6 @@ package expr
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -39,6 +38,41 @@ func compileJSONPath(s string) (p *jsonpath.JSONPath, err error) {
 	return jsonpath.NewPath(s)
 }
 
+// evalJSONPath substitutes expressions; inside a quoted string literal the
+// substituted text has backslashes and the quote character escaped.
+func (t *template) evalJSONPath(sc *Scope) string {
+	var b strings.Builder
+	var quote byte
+	escaped := false
+	for _, p := range t.parts {
+		if p.ex == nil {
+			for i := 0; i < len(p.lit); i++ {
+				c := p.lit[i]
+				switch {
+				case escaped:
+					escaped = false
+				case quote != 0 && c == '\\':
+					escaped = true
+				case quote != 0 && c == quote:
+					quote = 0
+				case quote == 0 && (c == '\'' || c == '"'):
+					quote = c
+				}
+			}
+			b.WriteString(p.lit)
+			continue
+		}
+		s := stringify(p.ex.Eval(sc))
+		if quote != 0 {
+			s = strings.ReplaceAll(s, `\`, `\\`)
+			s = strings.ReplaceAll(s, string(quote), `\`+string(quote))
+		}
+		b.WriteString(s)
+		escaped = false
+	}
+	return b.String()
+}
+
 func (j jsonPath) stepRefs() []string {
 	if j.t == nil {
 		return nil
@@ -50,7 +84,7 @@ func (j jsonPath) compile(sc *Scope) (*jsonpath.JSONPath, error) {
 	if j.fixed != nil {
 		return j.fixed, nil
 	}
-	return compileJSONPath(j.t.eval(sc))
+	return compileJSONPath(j.t.evalJSONPath(sc))
 }
 
 // query returns the live nodes matched in root.
@@ -146,5 +180,3 @@ func fromNode(n *yaml.Node) any {
 	}
 	return nil
 }
-
-var errNoMatch = errors.New("jsonpath matched nothing")

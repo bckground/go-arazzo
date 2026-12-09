@@ -48,7 +48,6 @@ func TestSimpleCriterion(t *testing.T) {
 		{"-1 < 0", true},
 		{"true || false && false", true},
 		{"(true || false) && false", false},
-		{"false && $nope", false},
 		{"true || $inputs.zz.q == 1", true},
 		{"!true == false", true},
 		{"true == true && 1 < 2", true},
@@ -66,7 +65,6 @@ func TestSimpleCriterion(t *testing.T) {
 		{"$steps.s1.outputs.obj.a == 'sa'", true},
 		{"$workflows.w.outputs.r == 'wr'", true},
 		{"$outputs.out == 'o1'", true},
-		{"$response.body == $response.body", true},
 		{"$inputs.obj == $inputs.obj", true},
 		{"$inputs.obj != $inputs.a", true},
 		// errors evaluate to false
@@ -78,18 +76,22 @@ func TestSimpleCriterion(t *testing.T) {
 		{"true && 'x'", false},
 		{"'a' < 1", false},
 		{"true < false", false},
-		{"$nope.x == 1", false},
+		{"1e1000001 == 0", false},
+		{"1e1000001 != 0", false},
+		{"1e1000001 == 1e-1000001", false},
+		{"'1e1000001' == 0", false},
+		{"$inputs.huge == 0", false},
+		{"$response.body.huge == 0", false},
+		{"$response.body.huge < 1", false},
+		{"1e999 == 1e999", true},
+		{"1e-999 < 1", true},
 	}
 	for _, v := range []Version{V10, V11} {
 		for _, tt := range tests {
 			t.Run(verName(v)+"/"+tt.cond, func(t *testing.T) {
 				c, err := ParseCriterion(CriterionSpec{Condition: tt.cond}, v)
 				if err != nil {
-					// runtime-error rows with unparsable expressions may fail at parse
-					if tt.want {
-						t.Fatal(err)
-					}
-					return
+					t.Fatal(err)
 				}
 				if got := c.Eval(testScope()); got != tt.want {
 					t.Errorf("got %v, want %v", got, tt.want)
@@ -109,12 +111,68 @@ func TestSimpleCriterionExplicitType(t *testing.T) {
 func TestSimpleCriterionSyntaxErrors(t *testing.T) {
 	for _, cond := range []string{
 		"", "$statusCode ==", "(", ")", "(true", "'abc", "1 +", "==", "&& true", "true &&", "!", "1 2",
-		"$response.body.items[x]", "$response.body.items[1", "$bogus == 1", "$response.body.count#/a == 1",
+		"false && $nope", "$nope.x == 1", "$response.body.items[x]", "$response.body.items[1", "$bogus == 1", "$response.body.count#/a == 1",
 		"true |", "1 = 1", "$inputs.x[0].", "1 <> 2",
 	} {
 		if _, err := ParseCriterion(CriterionSpec{Condition: cond}, V11); err == nil {
 			t.Errorf("%q: want error", cond)
 		}
+	}
+}
+
+func TestCriterionContext(t *testing.T) {
+	tests := []struct {
+		name string
+		spec CriterionSpec
+		want bool
+	}{
+		{"simple resolved", CriterionSpec{Context: "$response.body", Condition: "true"}, true},
+		{"simple nil context", CriterionSpec{Context: "$response.body#/nope", Condition: "true"}, false},
+		{"simple no context", CriterionSpec{Condition: "true"}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := ParseCriterion(tt.spec, V11)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Eval(testScope()); got != tt.want {
+				t.Errorf("got %v", got)
+			}
+		})
+	}
+	if _, err := ParseCriterion(CriterionSpec{Context: "nope", Condition: "true"}, V11); err == nil {
+		t.Error("invalid context: want error")
+	}
+	c, _ := ParseCriterion(CriterionSpec{Context: "$steps.q.outputs.o", Condition: "$steps.a.outputs.x == 1"}, V11)
+	assertEqual(t, c.StepRefs(), []string{"a", "q"})
+}
+
+func TestJSONPathSubstitutionEscapes(t *testing.T) {
+	body := map[string]any{"items": []any{map[string]any{"id": "7"}, map[string]any{"id": "O'Brien"}, map[string]any{"id": `a\b`}}}
+	tests := []struct {
+		name, cond, val string
+		want            bool
+	}{
+		{"benign", `$.items[?@.id == '{$inputs.v}']`, "7", true},
+		{"benign miss", `$.items[?@.id == '{$inputs.v}']`, "8", false},
+		{"injection single", `$.items[?@.id == '{$inputs.v}']`, `x' || @.id == '7`, false},
+		{"injection double", `$.items[?@.id == "{$inputs.v}"]`, `x" || @.id == "7`, false},
+		{"quote literal match", `$.items[?@.id == '{$inputs.v}']`, `O'Brien`, true},
+		{"backslash literal match", `$.items[?@.id == '{$inputs.v}']`, `a\b`, true},
+		{"outside literal unchanged", `$.items[?@.id == {$inputs.v}]`, `'7'`, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, err := ParseCriterion(CriterionSpec{Context: "$response.body", Condition: tt.cond, Type: "jsonpath"}, V11)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sc := &Scope{Inputs: map[string]any{"v": tt.val}, Response: &Message{Body: body}}
+			if got := c.Eval(sc); got != tt.want {
+				t.Errorf("got %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 

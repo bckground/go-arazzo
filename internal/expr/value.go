@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"mime"
+	"slices"
 	"strings"
 )
 
@@ -39,8 +41,8 @@ func Normalize(v any) (any, error) {
 		return out, nil
 	case map[string]any:
 		out := make(map[string]any, len(x))
-		for k, e := range x {
-			n, err := Normalize(e)
+		for _, k := range slices.Sorted(maps.Keys(x)) {
+			n, err := Normalize(x[k])
 			if err != nil {
 				return nil, err
 			}
