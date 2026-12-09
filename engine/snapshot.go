@@ -8,12 +8,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"hash"
-	"strconv"
+	"maps"
+	"slices"
+	"time"
 
 	"github.com/speakeasy-api/openapi/arazzo"
-	"github.com/speakeasy-api/openapi/asyncapi"
-	"github.com/speakeasy-api/openapi/openapi"
 )
 
 // snapshotVersion is the snapshot format version.
@@ -64,48 +63,51 @@ func (w *Workflow) Restore(snap []byte) (*Machine, error) {
 }
 
 // fingerprint hashes what a compilation depends on: the workflow ID, the
-// Config, the Arazzo document and each source description's loaded document,
-// in document order. Documents are hashed in the library's serialisation,
-// which follows document order; locations are left out.
-func fingerprint(ctx context.Context, doc Document, workflowID string, cfg Config) (string, error) {
-	h := sha256.New()
-	put(h, workflowID)
-	put(h, strconv.FormatInt(int64(cfg.MaxRetryDelay), 10))
-	var buf bytes.Buffer
-	if err := arazzo.Marshal(ctx, doc.Arazzo, &buf); err != nil {
+// Config, the Arazzo document and, per reachable workflow and step, the call
+// target compilation resolved from the source descriptions. Targets are hashed
+// as resolved, since the library's serialisation of a source document keeps
+// external references unresolved.
+func fingerprint(ctx context.Context, a *arazzo.Arazzo, workflowID string, cfg Config, flows map[string]*flow) (string, error) {
+	var doc bytes.Buffer
+	if err := arazzo.Marshal(ctx, a, &doc); err != nil {
 		return "", err
 	}
-	put(h, buf.String())
-	for _, sd := range doc.Arazzo.SourceDescriptions {
-		put(h, sd.Name)
-		buf.Reset()
-		var err error
-		src := doc.Sources.Get(sd.Name)
-		switch {
-		case src == nil:
-			put(h, "")
-		case src.OpenAPI != nil:
-			put(h, "openapi")
-			err = openapi.Marshal(ctx, src.OpenAPI, &buf)
-		case src.AsyncAPI != nil:
-			put(h, "asyncapi")
-			err = asyncapi.Marshal(ctx, src.AsyncAPI, &buf)
-		case src.Arazzo != nil:
-			put(h, "arazzo")
-			err = arazzo.Marshal(ctx, src.Arazzo, &buf)
-		default:
-			put(h, "")
+	config, err := json.Marshal(cfg)
+	if err != nil {
+		return "", err
+	}
+	type target struct {
+		Workflow    string                `json:"workflow"`
+		Step        string                `json:"step"`
+		Source      string                `json:"source"`
+		Kind        CallKind              `json:"kind"`
+		Operation   Operation             `json:"operation"`
+		ContentType string                `json:"contentType"`
+		Timeout     time.Duration         `json:"timeout"`
+		Security    []SecurityRequirement `json:"security"`
+	}
+	var targets []target
+	for _, id := range slices.Sorted(maps.Keys(flows)) {
+		for _, s := range flows[id].steps {
+			if s.workflow != "" {
+				continue
+			}
+			t := target{Workflow: id, Step: s.id, Source: s.source, Kind: KindHTTP, Operation: s.op,
+				Timeout: s.timeout, Security: s.security}
+			if s.body != nil {
+				t.ContentType = s.body.contentType
+			}
+			targets = append(targets, t)
 		}
-		if err != nil {
-			return "", err
-		}
-		put(h, buf.String())
+	}
+	resolved, err := json.Marshal(targets)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	for _, b := range [][]byte{[]byte(workflowID), config, doc.Bytes(), resolved} {
+		_ = binary.Write(h, binary.BigEndian, uint64(len(b)))
+		_, _ = h.Write(b)
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// put writes s length-prefixed, so field boundaries are unambiguous.
-func put(h hash.Hash, s string) {
-	_ = binary.Write(h, binary.BigEndian, uint64(len(s)))
-	_, _ = h.Write([]byte(s))
 }

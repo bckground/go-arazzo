@@ -40,7 +40,7 @@ func Compile(ctx context.Context, doc Document, workflowID string, cfg Config) (
 	if len(c.findings) > 0 {
 		return nil, &CompileError{Findings: c.findings}
 	}
-	fp, err := fingerprint(ctx, doc, workflowID, cfg)
+	fp, err := fingerprint(ctx, doc.Arazzo, workflowID, cfg, c.flows)
 	if err != nil {
 		return nil, &CompileError{Findings: []Finding{{Message: "fingerprint: " + err.Error()}}}
 	}

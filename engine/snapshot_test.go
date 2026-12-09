@@ -112,7 +112,7 @@ func TestRestoreRejectsMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	otherSource, err := engine.Compile(ctx, petDocIn(t, t.TempDir(), func(s string) string {
-		return strings.Replace(s, "title: Petstore", "title: Petstore 2", 1)
+		return strings.Replace(s, "/user/login:", "/user/signin:", 1)
 	}), "loginUserAndRetrievePet", testConfig)
 	if err != nil {
 		t.Fatal(err)
@@ -244,4 +244,58 @@ func TestSnapshotOfFinishedMachines(t *testing.T) {
 			}
 		})
 	}
+}
+
+// refDoc writes a document whose OpenAPI path item is an external reference to
+// an operation with the given method, and loads it.
+func refDoc(t *testing.T, method string) engine.Document {
+	t.Helper()
+	dir := t.TempDir()
+	files := map[string]string{
+		"main.arazzo.yaml": `arazzo: 1.0.1
+info: {title: t, version: "1"}
+sourceDescriptions:
+  - {name: api, url: ./api.openapi.yaml, type: openapi}
+workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, operationId: login}
+`,
+		"api.openapi.yaml": `openapi: 3.1.0
+info: {title: API, version: "1"}
+paths:
+  /login:
+    $ref: ./paths.yaml#/login
+`,
+		"paths.yaml": `login:
+  ` + method + `:
+    operationId: login
+    responses:
+      "200": {description: ok}
+`,
+	}
+	for name, src := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(dir, "main.arazzo.yaml")
+	return parseDoc(t, path, strings.NewReader(files["main.arazzo.yaml"]))
+}
+
+func TestFingerprintCoversExternalReferences(t *testing.T) {
+	get, post := compile(t, refDoc(t, "get"), "w"), compile(t, refDoc(t, "post"), "w")
+	m := start(t, get, nil)
+	if c := m.Pending()[0].(engine.Call); c.Operation.Method != "GET" {
+		t.Fatalf("method = %s, want GET", c.Operation.Method)
+	}
+	b := snapshot(t, m)
+	other := snapshotField(t, snapshot(t, start(t, post, nil)), "fingerprint")
+	if fp := snapshotField(t, b, "fingerprint"); fp == other {
+		t.Errorf("fingerprints equal: %s", fp)
+	}
+	if _, err := post.Restore(b); !errors.Is(err, engine.ErrSnapshotMismatch) {
+		t.Errorf("Restore = %v, want ErrSnapshotMismatch", err)
+	}
+	restore(t, compile(t, refDoc(t, "get"), "w"), b)
 }
