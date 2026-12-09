@@ -162,6 +162,38 @@ func TestRunCallTimeout(t *testing.T) {
 	}
 }
 
+func TestRunLateResultAfterTimeout(t *testing.T) {
+	doc := inlineDoc(t, head11+`workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, operationId: loginUser, timeout: 10}
+`)
+	client := newScriptClient(reply{res: jsonResult(200, `"tok"`), delay: 50 * time.Millisecond})
+	e, err := compile(t, doc, "w").Bind(engine.Clients{"petstore": client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.Run(context.Background(), nil)
+	var we *engine.WorkflowError
+	if !errors.As(err, &we) || we.Failure.Kind != engine.FailureCall ||
+		!strings.Contains(we.Failure.Message, context.DeadlineExceeded.Error()) {
+		t.Errorf("err = %v, want call failure on deadline", err)
+	}
+}
+
+func TestRunCancelledStartsNothing(t *testing.T) {
+	client := newScriptClient()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := petExecutable(t, client).Run(ctx, petInputs)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
+	}
+	if n := len(client.recorded()); n != 0 {
+		t.Errorf("%d calls started after cancellation", n)
+	}
+}
+
 func TestRunDeterminism(t *testing.T) {
 	run := func() string {
 		client := newScriptClient(reply{res: jsonResult(200, `"tok"`)}, reply{res: jsonResult(200, `[{"b": 1, "a": 2}]`)})

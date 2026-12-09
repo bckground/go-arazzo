@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"sync"
+	"time"
 
 	"github.com/bckground/go-arazzo/engine"
 )
@@ -11,7 +12,8 @@ import (
 type reply struct {
 	res   engine.Result
 	err   error
-	block bool // wait until the call's context is done, then return its error
+	block bool          // wait until the call's context is done, then return its error
+	delay time.Duration // wait this long, ignoring the context, before answering
 }
 
 // scriptClient records calls and answers each with the next queued reply.
@@ -40,6 +42,7 @@ func (c *scriptClient) Do(ctx context.Context, call engine.Call) (engine.Result,
 	if c.started != nil {
 		c.started <- call
 	}
+	time.Sleep(r.delay)
 	if r.block {
 		<-ctx.Done()
 		return engine.Result{}, ctx.Err()
