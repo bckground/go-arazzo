@@ -27,6 +27,8 @@ type frame struct {
 	Attempt  int                       `json:"attempt"`            // attempt of the current step activation
 	Retries  map[string]int            `json:"retries,omitempty"`  // retries taken in this activation, by action name
 	Detour   *detour                   `json:"detour,omitempty"`   // retry detour due or running
+	Join     *int                      `json:"join,omitempty"`     // the current step re-runs blocking for a join before this step; past the last: workflow end
+	InFlight []inflight                `json:"inFlight,omitempty"` // receive steps started without blocking, in start order
 	Outputs  map[string]map[string]any `json:"outputs"`            // step outputs by step ID
 }
 
@@ -60,7 +62,16 @@ func (f *frame) active() int {
 
 // moveTo starts a new activation of step i.
 func (f *frame) moveTo(i int) {
-	f.Step, f.Attempt, f.Retries, f.Detour = i, 1, nil, nil
+	f.Step, f.Attempt, f.Retries, f.Detour, f.Join = i, 1, nil, nil, nil
+}
+
+// next moves on from the current step: back to the join it re-ran for, else to the following step.
+func (f *frame) next() {
+	if f.Join != nil {
+		f.moveTo(*f.Join)
+		return
+	}
+	f.moveTo(f.Step + 1)
 }
 
 func (m *Machine) push(id string, in map[string]any, ret returnKind) {
@@ -88,6 +99,7 @@ func (m *Machine) tailCall(f *frame, s *step, id string, inputs map[string]any) 
 	if !ok {
 		return
 	}
+	m.cancel(f)
 	rep := append(slices.Clone(f.Replaced), replaced{Workflow: f.Workflow, Inputs: f.Inputs, Steps: succeeded(f)})
 	*f = frame{Workflow: id, Inputs: in, Return: f.Return, Replaced: rep, Attempt: 1, Outputs: map[string]map[string]any{}}
 }
@@ -103,7 +115,7 @@ func (m *Machine) targetInputs(f *frame, s *step, id string, inputs map[string]a
 	return in, true
 }
 
-// succeed ends the top frame's workflow successfully.
+// succeed ends the top frame's workflow successfully. Its in-flight steps are joined.
 func (m *Machine) succeed() {
 	f, fl := m.top()
 	outs := evalOutputs(fl.outputs, m.scope(f, fl))
@@ -127,9 +139,10 @@ func (m *Machine) succeed() {
 	}
 }
 
-// fail ends the top frame's workflow with failure.
+// fail ends the top frame's workflow with failure, cancelling its in-flight steps.
 func (m *Machine) fail(failure Failure) {
 	done := m.pop()
+	m.cancel(&done)
 	if len(m.st.Frames) == 0 {
 		m.st.Outcome = &Outcome{Failure: &failure}
 		return

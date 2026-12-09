@@ -1,0 +1,211 @@
+arazzo: 1.1.0
+info:
+  title: AsyncAPI steps
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+  - name: orders
+    url: ./orders.asyncapi.yaml
+    type: asyncapi
+workflows:
+  # The specification's async step example. Its `$inputs.productDetails.productId`
+  # and `$message.payload.orderId` are written as JSON pointers: outside simple
+  # conditions the expression grammar allows nothing else.
+  - workflowId: example
+    inputs:
+      type: object
+      properties:
+        correlationId: {type: string}
+        productDetails: {type: object}
+    steps:
+      - stepId: placeOrder
+        description: This step demonstrates the action of sending a message payload to place an order
+        operationId: $sourceDescriptions.orders.placeOrder
+        action: send
+        parameters:
+          - name: requestId
+            in: header
+            value: $inputs.correlationId
+        requestBody:
+          payload:
+            productId: $inputs.productDetails#/productId
+            quantity: $inputs.productDetails#/quantity
+      - stepId: confirmOrder
+        description: This step demonstrates the action of receiving a message payload to confirm an order
+        operationId: $sourceDescriptions.orders.confirmOrder
+        correlationId: $inputs.correlationId
+        action: receive
+        dependsOn:
+          - placeOrder
+        timeout: 6000
+        outputs:
+          orderId: $message.payload#/orderId
+    outputs:
+      orderId: $steps.confirmOrder.outputs.orderId
+
+  # Receive before the send that triggers it; a later step joins it by dependsOn.
+  - workflowId: early
+    steps:
+      - stepId: confirm
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+        correlationId: r1
+        successCriteria:
+          - condition: $message.payload#/status == 'ok'
+        outputs:
+          orderId: $message.payload#/orderId
+      - stepId: place
+        operationId: $sourceDescriptions.orders.placeOrder
+        action: send
+        parameters:
+          - {name: requestId, in: header, value: r1}
+        requestBody:
+          payload: {item: book}
+      - stepId: check
+        operationId: $sourceDescriptions.petstore.loginUser
+        dependsOn: [confirm]
+    outputs:
+      orderId: $steps.confirm.outputs.orderId
+
+  # A step reading a receive's outputs joins it.
+  - workflowId: refjoin
+    steps:
+      - stepId: confirm
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+        outputs:
+          orderId: $message.payload#/orderId
+      - stepId: ping
+        operationId: $sourceDescriptions.petstore.loginUser
+      - stepId: lookup
+        operationId: $sourceDescriptions.petstore.getPetById
+        parameters:
+          - {name: petId, in: path, value: $steps.confirm.outputs.orderId}
+
+  # Two receives in flight, joined at the end in document order.
+  - workflowId: pair
+    steps:
+      - stepId: confirm
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+        successCriteria:
+          - condition: $message.payload#/status == 'ok'
+        outputs:
+          orderId: $message.payload#/orderId
+      - stepId: ship
+        operationId: $sourceDescriptions.orders.shipOrder
+        action: receive
+        successCriteria:
+          - condition: $message.payload#/status == 'ok'
+        outputs:
+          shipmentId: $message.payload#/shipmentId
+    outputs:
+      orderId: $steps.confirm.outputs.orderId
+      shipmentId: $steps.ship.outputs.shipmentId
+
+  # Actions of a receive apply where it is joined.
+  - workflowId: actions
+    steps:
+      - stepId: confirm
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+        successCriteria:
+          - condition: $message.payload#/status == 'ok'
+        onSuccess:
+          - name: finish
+            type: end
+            criteria: [{condition: $message.payload#/next == 'end'}]
+          - name: jump
+            type: goto
+            stepId: alt
+            criteria: [{condition: $message.payload#/next == 'alt'}]
+        onFailure:
+          - name: again
+            type: retry
+            criteria: [{condition: $message.payload#/status == 'retry'}]
+          - name: away
+            type: goto
+            stepId: alt
+            criteria: [{condition: $message.payload#/status == 'away'}]
+          - name: stop
+            type: end
+            criteria: [{condition: $message.payload#/status == 'stop'}]
+        outputs:
+          orderId: $message.payload#/orderId
+      - stepId: ping
+        operationId: $sourceDescriptions.petstore.loginUser
+      - stepId: use
+        operationId: $sourceDescriptions.petstore.getPetById
+        parameters:
+          - {name: petId, in: path, value: $steps.confirm.outputs.orderId}
+      - stepId: alt
+        operationId: $sourceDescriptions.petstore.loginUser
+    outputs:
+      orderId: $steps.confirm.outputs.orderId
+
+  # Workflow failure and goto workflowId cancel in-flight receives.
+  - workflowId: cancel
+    steps:
+      - stepId: confirm
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+      - stepId: ping
+        operationId: $sourceDescriptions.petstore.loginUser
+        successCriteria:
+          - condition: $statusCode == 200
+        onSuccess:
+          - name: away
+            type: goto
+            workflowId: elsewhere
+            criteria: [{condition: $response.body#/away == true}]
+  - workflowId: elsewhere
+    steps:
+      - stepId: e
+        operationId: $sourceDescriptions.petstore.loginUser
+
+  # A sub-workflow joins its own receives; the caller's stay in flight meanwhile.
+  - workflowId: outer
+    steps:
+      - stepId: confirm
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+        outputs:
+          orderId: $message.payload#/orderId
+      - stepId: sub
+        workflowId: inner
+        outputs:
+          shipmentId: $outputs.shipmentId
+    outputs:
+      orderId: $steps.confirm.outputs.orderId
+      shipmentId: $steps.sub.outputs.shipmentId
+  - workflowId: inner
+    steps:
+      - stepId: ship
+        operationId: $sourceDescriptions.orders.shipOrder
+        action: receive
+        outputs:
+          shipmentId: $message.payload#/shipmentId
+      - stepId: ping
+        operationId: $sourceDescriptions.petstore.loginUser
+    outputs:
+      shipmentId: $steps.ship.outputs.shipmentId
+
+  # Starting a receive again joins it first.
+  - workflowId: again
+    steps:
+      - stepId: confirm
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+        outputs:
+          orderId: $message.payload#/orderId
+      - stepId: ping
+        operationId: $sourceDescriptions.petstore.loginUser
+        onSuccess:
+          - name: loop
+            type: goto
+            stepId: confirm
+            criteria: [{condition: $response.body#/again == true}]
+    outputs:
+      orderId: $steps.confirm.outputs.orderId

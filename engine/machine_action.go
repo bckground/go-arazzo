@@ -7,8 +7,8 @@ import (
 )
 
 type stepFailure struct {
-	kind    FailureKind
-	message string
+	Kind    FailureKind `json:"kind"`
+	Message string      `json:"message"`
 }
 
 // stepResult is the result of one step attempt.
@@ -34,10 +34,10 @@ func (m *Machine) settle(r stepResult) {
 		f.Detour = nil
 		if r.fail != nil {
 			m.fail(Failure{Workflow: f.Workflow, Step: fl.steps[f.Step].id, Kind: FailureDetour,
-				Message: fmt.Sprintf("detour step %q failed (%s): %s", s.id, r.fail.kind, r.fail.message)})
+				Message: fmt.Sprintf("detour step %q failed (%s): %s", s.id, r.fail.Kind, r.fail.Message)})
 		}
 	case r.fail == nil:
-		m.onSuccess(f, s, r.sc)
+		m.onSuccess(f, fl, s, r.sc)
 	default:
 		m.onFailure(f, s, r)
 	}
@@ -64,45 +64,51 @@ func stepOutputs(s *step, sc *expr.Scope) map[string]any {
 	return res
 }
 
-func (m *Machine) onSuccess(f *frame, s *step, sc *expr.Scope) {
-	var taken *action
-	for i := range s.onSuccess {
-		if matches(&s.onSuccess[i], sc) {
-			taken = &s.onSuccess[i]
-			break
-		}
-	}
-	switch {
+func (m *Machine) onSuccess(f *frame, fl *flow, s *step, sc *expr.Scope) {
+	switch taken := successAction(s, sc); {
 	case taken == nil:
-		f.moveTo(f.Step + 1)
+		f.next()
 	case taken.kind == actionEnd:
-		m.succeed()
+		f.moveTo(len(fl.steps))
 	default:
 		m.transfer(f, s, taken, sc)
 	}
 }
 
-// onFailure takes the first matching failure action, skipping exhausted retries.
-func (m *Machine) onFailure(f *frame, s *step, r stepResult) {
-	var taken *action
-	for i := range s.onFailure {
-		a := &s.onFailure[i]
-		if a.kind == actionRetry && f.Retries[a.name] >= a.retryLimit {
-			continue
-		}
-		if matches(a, r.sc) {
-			taken = a
-			break
+// successAction is the first matching success action, or nil.
+func successAction(s *step, sc *expr.Scope) *action {
+	for i := range s.onSuccess {
+		if matches(&s.onSuccess[i], sc) {
+			return &s.onSuccess[i]
 		}
 	}
-	switch {
+	return nil
+}
+
+func (m *Machine) onFailure(f *frame, s *step, r stepResult) {
+	switch taken := failureAction(s, f.Retries, r.sc); {
 	case taken == nil || taken.kind == actionEnd:
-		m.fail(Failure{Workflow: f.Workflow, Step: s.id, Kind: r.fail.kind, Message: r.fail.message})
+		m.fail(Failure{Workflow: f.Workflow, Step: s.id, Kind: r.fail.Kind, Message: r.fail.Message})
 	case taken.kind == actionGoto:
 		m.transfer(f, s, taken, r.sc)
 	default:
 		m.retry(f, taken, r.headers, r.sc)
 	}
+}
+
+// failureAction is the first matching failure action, skipping retries
+// exhausted per retries; or nil.
+func failureAction(s *step, retries map[string]int, sc *expr.Scope) *action {
+	for i := range s.onFailure {
+		a := &s.onFailure[i]
+		if a.kind == actionRetry && retries[a.name] >= a.retryLimit {
+			continue
+		}
+		if matches(a, sc) {
+			return a
+		}
+	}
+	return nil
 }
 
 // retry schedules the next attempt: an optional Sleep, then an optional detour, then the step.

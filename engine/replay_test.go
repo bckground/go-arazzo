@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"testing"
@@ -15,18 +16,22 @@ import (
 )
 
 // scenario is one run of the replay suite: a workflow, its inputs and the
-// result of each call, in execution order. trace, slept and fails describe the
-// run, so a scenario cannot silently stop covering what it names.
+// result of each call, in execution order, or by call. trace, slept, fails and
+// cancelled describe the run, so a scenario cannot silently stop covering what
+// it names. Scenarios whose effects can be pending together run in every
+// completion order.
 type scenario struct {
-	name     string
-	fixture  string // file in testdata; empty: src
-	src      string // inline document
-	workflow string
-	inputs   map[string]any
-	results  []engine.Result
-	trace    []string           // effects, as rendered by trace
-	slept    time.Duration      // virtual time spent in sleeps
-	fails    engine.FailureKind // empty: success
+	name      string
+	fixture   string // file in testdata; empty: src
+	src       string // inline document
+	workflow  string
+	inputs    map[string]any
+	results   []engine.Result
+	replies   map[string][]engine.Result // by call, as rendered by trace, in turn; replaces results
+	trace     []string                   // effects, as rendered by trace
+	slept     time.Duration              // virtual time spent in sleeps
+	fails     engine.FailureKind         // empty: success
+	cancelled []string                   // effects cancelled in some completion order, sorted
 }
 
 // effectFreeLoop fails its step without a call, then retries it with goto.
@@ -310,6 +315,103 @@ var scenarios = []scenario{
 		trace: []string{"w/a#1", "w/b#1"},
 	},
 	{
+		name: "async: the specification's example", fixture: "async.arazzo.yaml", workflow: "example",
+		inputs:  map[string]any{"correlationId": "c1", "productDetails": map[string]any{"productId": "p1", "quantity": 2}},
+		results: []engine.Result{{}, message(`{"orderId": "o1"}`)},
+		trace:   []string{"example/placeOrder#1", "example/confirmOrder#1"},
+	},
+	{
+		name: "async: receive before send, joined by dependsOn", fixture: "async.arazzo.yaml", workflow: "early",
+		replies: map[string][]engine.Result{
+			"early/confirm#1": {message(`{"status": "ok", "orderId": 7}`)}, "early/place#1": {{}}, "early/check#1": {jsonResult(200, `{}`)},
+		},
+		trace: []string{"early/confirm#1", "early/place#1", "early/check#1"},
+	},
+	{
+		name: "async: failure surfaces at the join", fixture: "async.arazzo.yaml", workflow: "early",
+		replies: map[string][]engine.Result{"early/confirm#1": {message(`{"status": "bad"}`)}, "early/place#1": {{}}},
+		trace:   []string{"early/confirm#1", "early/place#1"}, fails: engine.FailureCriteria,
+	},
+	{
+		name: "async: output reference join", fixture: "async.arazzo.yaml", workflow: "refjoin",
+		replies: map[string][]engine.Result{
+			"refjoin/confirm#1": {message(`{"orderId": 7}`)}, "refjoin/ping#1": {jsonResult(200, `{}`)}, "refjoin/lookup#1": {jsonResult(200, `{}`)},
+		},
+		trace: []string{"refjoin/confirm#1", "refjoin/ping#1", "refjoin/lookup#1"},
+	},
+	{
+		name: "async: two receives", fixture: "async.arazzo.yaml", workflow: "pair",
+		replies: map[string][]engine.Result{
+			"pair/confirm#1": {message(`{"status": "ok", "orderId": 7}`)}, "pair/ship#1": {message(`{"status": "ok", "shipmentId": 9}`)},
+		},
+		trace: []string{"pair/confirm#1", "pair/ship#1"},
+	},
+	{
+		name: "async: end join failure cancels the other receive", fixture: "async.arazzo.yaml", workflow: "pair",
+		replies: map[string][]engine.Result{"pair/confirm#1": {message(`{"status": "bad"}`)}, "pair/ship#1": {message(`{"status": "bad"}`)}},
+		trace:   []string{"pair/confirm#1", "pair/ship#1"}, fails: engine.FailureCriteria,
+		cancelled: []string{"pair/ship#1"},
+	},
+	{
+		name: "async: join, success goto", fixture: "async.arazzo.yaml", workflow: "actions",
+		replies: map[string][]engine.Result{
+			"actions/confirm#1": {message(`{"status": "ok", "next": "alt"}`)}, "actions/ping#1": {jsonResult(200, `{}`)},
+			"actions/alt#1": {jsonResult(200, `{}`)},
+		},
+		trace: []string{"actions/confirm#1", "actions/ping#1", "actions/alt#1"},
+	},
+	{
+		name: "async: join, success end", fixture: "async.arazzo.yaml", workflow: "actions",
+		replies: map[string][]engine.Result{
+			"actions/confirm#1": {message(`{"status": "ok", "next": "end"}`)}, "actions/ping#1": {jsonResult(200, `{}`)},
+		},
+		trace: []string{"actions/confirm#1", "actions/ping#1"},
+	},
+	{
+		name: "async: join, failure retry", fixture: "async.arazzo.yaml", workflow: "actions",
+		replies: map[string][]engine.Result{
+			"actions/confirm#1": {message(`{"status": "retry"}`)}, "actions/ping#1": {jsonResult(200, `{}`)},
+			"actions/confirm#2": {message(`{"status": "ok", "orderId": 7}`)}, "actions/use#1": {jsonResult(200, `{}`)},
+			"actions/alt#1": {jsonResult(200, `{}`)},
+		},
+		trace: []string{"actions/confirm#1", "actions/ping#1", "actions/confirm#2", "actions/use#1", "actions/alt#1"},
+	},
+	{
+		name: "async: join, failure end", fixture: "async.arazzo.yaml", workflow: "actions",
+		replies: map[string][]engine.Result{"actions/confirm#1": {message(`{"status": "stop"}`)}, "actions/ping#1": {jsonResult(200, `{}`)}},
+		trace:   []string{"actions/confirm#1", "actions/ping#1"}, fails: engine.FailureCriteria,
+	},
+	{
+		name: "async: workflow failure cancels", fixture: "async.arazzo.yaml", workflow: "cancel",
+		replies: map[string][]engine.Result{"cancel/confirm#1": {message(`{}`)}, "cancel/ping#1": {jsonResult(500, `{}`)}},
+		trace:   []string{"cancel/confirm#1", "cancel/ping#1"}, fails: engine.FailureCriteria,
+		cancelled: []string{"cancel/confirm#1"},
+	},
+	{
+		name: "async: goto workflowId cancels", fixture: "async.arazzo.yaml", workflow: "cancel",
+		replies: map[string][]engine.Result{
+			"cancel/confirm#1": {message(`{}`)}, "cancel/ping#1": {jsonResult(200, `{"away": true}`)}, "elsewhere/e#1": {jsonResult(200, `{}`)},
+		},
+		trace:     []string{"cancel/confirm#1", "cancel/ping#1", "elsewhere/e#1"},
+		cancelled: []string{"cancel/confirm#1"},
+	},
+	{
+		name: "async: sub-workflow", fixture: "async.arazzo.yaml", workflow: "outer",
+		replies: map[string][]engine.Result{
+			"outer/confirm#1": {message(`{"orderId": 7}`)}, "inner/ship#1": {message(`{"shipmentId": 3}`)},
+			"inner/ping#1": {jsonResult(200, `{}`)},
+		},
+		trace: []string{"outer/confirm#1", "inner/ship#1", "inner/ping#1"},
+	},
+	{
+		name: "async: starting a receive again joins it", fixture: "async.arazzo.yaml", workflow: "again",
+		replies: map[string][]engine.Result{
+			"again/confirm#1": {message(`{"orderId": 1}`), message(`{"orderId": 2}`)},
+			"again/ping#1":    {jsonResult(200, `{"again": true}`), jsonResult(200, `{}`)},
+		},
+		trace: []string{"again/confirm#1", "again/ping#1", "again/confirm#1", "again/ping#1"},
+	},
+	{
 		name: "loop guard: no effect", workflow: "w", src: head10 + `workflows:
   - workflowId: w
     steps:` + effectFreeLoop,
@@ -328,92 +430,170 @@ var scenarios = []scenario{
 func TestReplay(t *testing.T) {
 	for _, s := range scenarios {
 		t.Run(s.name, func(t *testing.T) {
-			w := s.compile(t)
-			e := s.newEngine(w, nil, nil)
-			began := time.Now()
-			want, err := e.Run()
-			if err != nil {
-				t.Fatalf("run: %v", err)
+			orders := s.completionOrders(t)
+			var cancelled []string
+			for _, order := range orders {
+				if len(orders) == 1 {
+					cancelled = s.replayOrder(t, order)
+					continue
+				}
+				t.Run(fmt.Sprintf("order %v", order), func(t *testing.T) {
+					cancelled = append(cancelled, s.replayOrder(t, order)...)
+				})
 			}
-			if elapsed := time.Since(began); s.slept > 0 && elapsed >= s.slept {
-				t.Errorf("run took %v, sleeping %v: sleeps must use virtual time", elapsed, s.slept)
+			slices.Sort(cancelled)
+			if cancelled = slices.Compact(cancelled); !slices.Equal(cancelled, s.cancelled) {
+				t.Errorf("cancelled in some order = %v, want %v", cancelled, s.cancelled)
 			}
-			hist := e.History()
-			effects := scheduled(t, hist)
-			if got := trace(effects); !slices.Equal(got, s.trace) {
-				t.Errorf("effects = %v, want %v", got, s.trace)
-			}
-			if kind := failureKind(want); kind != s.fails {
-				t.Errorf("outcome = %+v, want failure kind %q", want, s.fails)
-			}
-			if e.Slept() != s.slept {
-				t.Errorf("slept %v, want %v", e.Slept(), s.slept)
-			}
-			s.checkExecutions(t, e, effects)
-
-			t.Run("fresh runs emit identical effects", func(t *testing.T) {
-				first := commandsJSON(t, hist)
-				for i := range 10 {
-					again := s.newEngine(s.compile(t), nil, nil)
-					if _, err := again.Run(); err != nil {
-						t.Fatalf("run %d: %v", i, err)
-					}
-					if got := commandsJSON(t, again.History()); got != first {
-						t.Fatalf("run %d: effects differ:\n%s\n%s", i, got, first)
-					}
-				}
-			})
-
-			t.Run("crash after every event", func(t *testing.T) {
-				crashes := 0
-				e := s.newEngine(w, func(int) bool { crashes++; return true }, nil)
-				got, err := e.Run()
-				if errors.Is(err, replay.ErrNonDeterminism) {
-					t.Fatalf("replay diverged: %v", err)
-				}
-				if err != nil {
-					t.Fatalf("run: %v", err)
-				}
-				if crashes != len(hist) {
-					t.Errorf("crashed %d times, want %d", crashes, len(hist))
-				}
-				if !reflect.DeepEqual(got, want) {
-					t.Errorf("outcome = %+v, want %+v", got, want)
-				}
-				if h := e.History(); !reflect.DeepEqual(h, hist) {
-					t.Errorf("history:\n%+v\nwant\n%+v", h, hist)
-				}
-				s.checkExecutions(t, e, effects)
-			})
-
-			t.Run("snapshot and restore at every event", func(t *testing.T) {
-				into := s.compile(t) // as if restoring in another process
-				answers := 0
-				for _, ev := range hist {
-					if ev.Kind == replay.Completed {
-						answers++
-					}
-				}
-				for at := 0; at <= answers; at++ {
-					c := &checkpointer{w: into, at: at}
-					e := s.newEngine(w, nil, c.wrap)
-					got, err := e.Run()
-					if err != nil {
-						t.Fatalf("restored after %d answers: %v", at, err)
-					}
-					if !c.restored {
-						t.Fatalf("not restored after %d answers", at)
-					}
-					if !reflect.DeepEqual(got, want) {
-						t.Errorf("restored after %d answers: outcome = %+v, want %+v", at, got, want)
-					}
-					if h := e.History(); !reflect.DeepEqual(h, hist) {
-						t.Errorf("restored after %d answers: history:\n%+v\nwant\n%+v", at, h, hist)
-					}
-				}
-			})
 		})
 	}
+}
+
+// completionOrders lists every completion order: for each completion, the
+// index of the effect that completes among those in flight, by Seq.
+func (s scenario) completionOrders(t *testing.T) [][]int {
+	t.Helper()
+	w := s.compile(t)
+	var orders [][]int
+	todo := [][]int{nil}
+	for len(todo) > 0 {
+		prefix := todo[0]
+		todo = todo[1:]
+		var choices, widths []int
+		next := func(inFlight []int) int {
+			c := 0
+			if i := len(choices); i < len(prefix) {
+				c = prefix[i]
+			}
+			choices, widths = append(choices, c), append(widths, len(inFlight))
+			return inFlight[c]
+		}
+		e := s.newEngine(w, nil, nil, next)
+		if _, err := e.Run(); err != nil {
+			t.Fatalf("order %v: %v", prefix, err)
+		}
+		orders = append(orders, choices)
+		for i := len(prefix); i < len(choices); i++ {
+			for c := 1; c < widths[i]; c++ {
+				todo = append(todo, append(slices.Clone(choices[:i]), c))
+			}
+		}
+	}
+	return orders
+}
+
+// pick completes effects in order.
+func pick(order []int) func([]int) int {
+	n := 0
+	return func(inFlight []int) int {
+		n++
+		return inFlight[order[n-1]]
+	}
+}
+
+// replayOrder applies every assertion to the scenario run in one completion
+// order. It returns the effects cancelled, as rendered by trace.
+func (s scenario) replayOrder(t *testing.T, order []int) []string {
+	w := s.compile(t)
+	checker := &staleChecker{}
+	e := s.newEngine(w, nil, checker.wrap, pick(order))
+	began := time.Now()
+	want, err := e.Run()
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if elapsed := time.Since(began); s.slept > 0 && elapsed >= s.slept {
+		t.Errorf("run took %v, sleeping %v: sleeps must use virtual time", elapsed, s.slept)
+	}
+	if checker.err != nil {
+		t.Error(checker.err)
+	}
+	hist := e.History()
+	effects := scheduled(t, hist)
+	if got := trace(effects); !slices.Equal(got, s.trace) {
+		t.Errorf("effects = %v, want %v", got, s.trace)
+	}
+	if kind := failureKind(want); kind != s.fails {
+		t.Errorf("outcome = %+v, want failure kind %q", want, s.fails)
+	}
+	if e.Slept() != s.slept {
+		t.Errorf("slept %v, want %v", e.Slept(), s.slept)
+	}
+	s.checkExecutions(t, e, hist)
+	cancelled := cancelledEffects(t, hist)
+	if !slices.Equal(checker.stale, cancelled) {
+		t.Errorf("late results rejected as stale for %v, want %v", checker.stale, cancelled)
+	}
+
+	t.Run("fresh runs emit identical effects", func(t *testing.T) {
+		first := commandsJSON(t, hist)
+		for i := range 10 {
+			again := s.newEngine(s.compile(t), nil, nil, pick(order))
+			if _, err := again.Run(); err != nil {
+				t.Fatalf("run %d: %v", i, err)
+			}
+			if got := commandsJSON(t, again.History()); got != first {
+				t.Fatalf("run %d: effects differ:\n%s\n%s", i, got, first)
+			}
+		}
+	})
+
+	t.Run("crash after every event", func(t *testing.T) {
+		crashes := 0
+		e := s.newEngine(w, func(int) bool { crashes++; return true }, nil, pick(order))
+		got, err := e.Run()
+		if errors.Is(err, replay.ErrNonDeterminism) {
+			t.Fatalf("replay diverged: %v", err)
+		}
+		if err != nil {
+			t.Fatalf("run: %v", err)
+		}
+		if crashes != len(hist) {
+			t.Errorf("crashed %d times, want %d", crashes, len(hist))
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("outcome = %+v, want %+v", got, want)
+		}
+		if h := e.History(); !reflect.DeepEqual(h, hist) {
+			t.Errorf("history:\n%+v\nwant\n%+v", h, hist)
+		}
+		s.checkExecutions(t, e, hist)
+	})
+
+	t.Run("snapshot and restore at every event", func(t *testing.T) {
+		into := s.compile(t) // as if restoring in another process
+		answers := 0
+		for _, ev := range hist {
+			if ev.Kind == replay.Completed {
+				answers++
+			}
+		}
+		for at := 0; at <= answers; at++ {
+			c := &checkpointer{w: into, at: at}
+			e := s.newEngine(w, nil, c.wrap, pick(order))
+			got, err := e.Run()
+			if err != nil {
+				t.Fatalf("restored after %d answers: %v", at, err)
+			}
+			if !c.restored {
+				t.Fatalf("not restored after %d answers", at)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("restored after %d answers: outcome = %+v, want %+v", at, got, want)
+			}
+			if h := e.History(); !reflect.DeepEqual(h, hist) {
+				t.Errorf("restored after %d answers: history:\n%+v\nwant\n%+v", at, h, hist)
+			}
+		}
+	})
+
+	var labels []string
+	for _, eff := range effects {
+		if slices.Contains(cancelled, eff.Sequence()) {
+			labels = append(labels, trace([]engine.Effect{eff})[0])
+		}
+	}
+	return labels
 }
 
 func (s scenario) compile(t *testing.T) *engine.Workflow {
@@ -425,10 +605,10 @@ func (s scenario) compile(t *testing.T) *engine.Workflow {
 }
 
 // newEngine returns a replay engine that starts w with the scenario's inputs and
-// answers calls with its results, in execution order. wrap, if set, wraps each
-// started machine.
-func (s scenario) newEngine(w *engine.Workflow, crash func(int) bool, wrap func(*engine.Machine) (replay.Machine, error)) *replay.Engine {
-	next := 0
+// answers calls with its replies, or its results in execution order. wrap, if
+// set, wraps each started machine; next picks which in-flight effect completes.
+func (s scenario) newEngine(w *engine.Workflow, crash func(int) bool, wrap func(*engine.Machine) (replay.Machine, error), next func([]int) int) *replay.Engine {
+	n, answered := 0, map[string]int{}
 	return replay.New(replay.Options{
 		Start: func() (replay.Machine, error) {
 			m, err := w.Start(s.inputs)
@@ -440,33 +620,132 @@ func (s scenario) newEngine(w *engine.Workflow, crash func(int) bool, wrap func(
 			}
 			return m, nil
 		},
-		Execute: func(engine.Call) engine.Result {
-			if next == len(s.results) {
+		Execute: func(c engine.Call) engine.Result {
+			if s.replies != nil {
+				label := trace([]engine.Effect{c})[0]
+				rs := s.replies[label]
+				if answered[label] == len(rs) {
+					return engine.Result{Err: "no scripted result"}
+				}
+				answered[label]++
+				return rs[answered[label]-1]
+			}
+			if n == len(s.results) {
 				return engine.Result{Err: "no scripted result"}
 			}
-			next++
-			return s.results[next-1]
+			n++
+			return s.results[n-1]
 		},
+		Next:  next,
 		Crash: crash,
 	})
 }
 
-// checkExecutions asserts each scheduled call executed exactly once, and every result was used.
-func (s scenario) checkExecutions(t *testing.T, e *replay.Engine, effects []engine.Effect) {
+// checkExecutions asserts each scheduled effect ended once, completed or
+// cancelled; each completed call executed exactly once, a cancelled one never;
+// and every result was used.
+func (s scenario) checkExecutions(t *testing.T, e *replay.Engine, hist []replay.Event) {
 	t.Helper()
-	calls := 0
-	for _, eff := range effects {
-		if _, ok := eff.(engine.Call); !ok {
+	ends := map[int][]replay.EventKind{}
+	calls := map[int]bool{}
+	for _, ev := range hist {
+		switch ev.Kind {
+		case replay.Scheduled:
+			var c engine.Call
+			if err := json.Unmarshal(ev.Command, &c); err != nil {
+				t.Fatal(err)
+			}
+			calls[ev.Seq] = c.Kind != ""
+			ends[ev.Seq] = nil
+		default:
+			ends[ev.Seq] = append(ends[ev.Seq], ev.Kind)
+		}
+	}
+	completed := 0
+	for _, seq := range slices.Sorted(maps.Keys(ends)) {
+		if len(ends[seq]) != 1 {
+			t.Errorf("effect %d ended by %v, want one completed or cancelled event", seq, ends[seq])
 			continue
 		}
-		calls++
-		if n := e.Executions(eff.Sequence()); n != 1 {
-			t.Errorf("call %d executed %d times, want 1", eff.Sequence(), n)
+		want := 0
+		if ends[seq][0] == replay.Completed && calls[seq] {
+			want = 1
+			completed++
+		}
+		if n := e.Executions(seq); calls[seq] && n != want {
+			t.Errorf("call %d (%s) executed %d times, want %d", seq, ends[seq][0], n, want)
 		}
 	}
-	if calls != len(s.results) {
-		t.Errorf("%d calls executed, want %d", calls, len(s.results))
+	if s.replies == nil && completed != len(s.results) {
+		t.Errorf("%d calls executed, want %d", completed, len(s.results))
 	}
+}
+
+// cancelledEffects lists the seqs of cancelled events, in order.
+func cancelledEffects(t *testing.T, hist []replay.Event) []int {
+	t.Helper()
+	var out []int
+	for _, ev := range hist {
+		if ev.Kind == replay.Cancelled {
+			out = append(out, ev.Seq)
+		}
+	}
+	return out
+}
+
+// staleChecker delivers a late result for every effect that leaves Pending
+// unanswered, as a host whose cancelled call completes anyway would. Each must
+// be rejected as stale and change nothing.
+type staleChecker struct {
+	m        *engine.Machine
+	pending  []int
+	answered int
+	stale    []int // effects checked, in order
+	err      error
+}
+
+func (c *staleChecker) wrap(m *engine.Machine) (replay.Machine, error) {
+	*c = staleChecker{m: m, err: c.err}
+	return c, nil
+}
+
+func (c *staleChecker) Pending() []engine.Effect {
+	p := c.m.Pending()
+	var now []int
+	for _, e := range p {
+		now = append(now, e.Sequence())
+	}
+	for _, seq := range c.pending {
+		if slices.Contains(now, seq) || seq == c.answered || c.err != nil {
+			continue
+		}
+		before, err := c.m.Snapshot()
+		if err != nil {
+			c.err = err
+			continue
+		}
+		if err := c.m.Deliver(seq, engine.Result{}); !errors.Is(err, engine.ErrStaleEffect) {
+			c.err = fmt.Errorf("late result for %d: %w, want ErrStaleEffect", seq, err)
+		}
+		if after, _ := c.m.Snapshot(); !bytes.Equal(after, before) {
+			c.err = fmt.Errorf("late result for %d changed state:\n%s\n%s", seq, after, before)
+		}
+		c.stale = append(c.stale, seq)
+	}
+	c.pending = now
+	return p
+}
+
+func (c *staleChecker) Outcome() (engine.Outcome, bool) { return c.m.Outcome() }
+
+func (c *staleChecker) Deliver(seq int, r engine.Result) error {
+	c.answered = seq
+	return c.m.Deliver(seq, r)
+}
+
+func (c *staleChecker) Wake(seq int) error {
+	c.answered = seq
+	return c.m.Wake(seq)
 }
 
 // checkpointer is a checkpoint-style host. After at answers it snapshots the

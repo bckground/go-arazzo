@@ -74,7 +74,11 @@ func (m *Machine) Deliver(seq int, r Result) error {
 	}
 	call := *m.st.Pending[i].Call
 	m.st.Pending = slices.Delete(m.st.Pending, i, i+1)
-	m.complete(call, validResult(r))
+	if f, k := m.inFlight(seq); f != nil {
+		m.settleInFlight(f, k, validResult(r))
+	} else {
+		m.complete(call, validResult(r))
+	}
 	m.advance()
 	return nil
 }
@@ -105,16 +109,18 @@ func (m *Machine) seq() int {
 // workflow loops without effects, so the run fails.
 const maxTransitions = 10000
 
-// advance runs the top frame until an effect is pending or the machine finishes:
-// dependencies first, then a due detour, then the current step. It starts only
-// once no effect is pending, so its count is the transitions since the last one.
+// advance runs the top frame until it awaits an effect or the machine
+// finishes: dependencies first, then a due detour, then the current step, or
+// at the workflow's end its in-flight steps, in document order. It counts the
+// transitions since the last effect emitted.
 func (m *Machine) advance() {
-	for n := 0; m.st.Outcome == nil && len(m.st.Pending) == 0; n++ {
+	for n := 0; m.st.Outcome == nil && !m.blocked(); n++ {
 		f, fl := m.top()
 		if n == maxTransitions {
 			m.abort(f, fl)
 			return
 		}
+		seq := m.st.NextSeq
 		switch {
 		case f.Deps < len(fl.deps):
 			dep := fl.deps[f.Deps]
@@ -125,16 +131,33 @@ func (m *Machine) advance() {
 		case f.Detour != nil && !f.Detour.Running:
 			f.Detour.Running = true
 			if f.Detour.Workflow == "" {
-				m.begin(f, fl, fl.steps[f.Detour.Step], 1)
+				m.begin(f, fl, fl.steps[f.Detour.Step], 1, true)
 			} else {
 				m.enter(f, fl.steps[f.Step], f.Detour.Workflow, f.Detour.Inputs, returnDetour)
 			}
 		case f.Step >= len(fl.steps):
-			m.succeed()
-		default:
-			if s := fl.steps[f.Step]; m.ready(f, fl, s) {
-				m.begin(f, fl, s, f.Attempt)
+			k := f.firstInFlight(fl)
+			if k < 0 {
+				m.succeed()
+			} else if m.joinOrWait(f, fl, k) {
+				return
 			}
+		default:
+			s := fl.steps[f.Step]
+			if f.Join != nil {
+				m.begin(f, fl, s, f.Attempt, true)
+				break
+			}
+			ready, wait := m.prepare(f, fl, s)
+			if wait {
+				return
+			}
+			if ready {
+				m.begin(f, fl, s, f.Attempt, false)
+			}
+		}
+		if m.st.NextSeq != seq {
+			n = 0
 		}
 	}
 }
@@ -146,31 +169,13 @@ func (m *Machine) abort(f *frame, fl *flow) {
 	if i := f.active(); f.Deps == len(fl.deps) && i < len(fl.steps) {
 		failure.Step = fl.steps[i].id
 	}
-	m.st.Frames = nil
+	m.st.Frames, m.st.Pending = nil, nil
 	m.st.Outcome = &Outcome{Failure: &failure}
 }
 
-// ready checks step s's dependsOn prerequisites. A dependency that has not
-// completed fails the step (dependency).
-func (m *Machine) ready(f *frame, fl *flow, s *step) bool {
-	for _, d := range s.deps {
-		var done bool
-		if d.workflow == "" {
-			_, done = f.Outputs[d.id]
-		} else {
-			r, ok := m.st.Completed[d.workflow]
-			done = ok && slices.Contains(r.Steps, d.id)
-		}
-		if !done {
-			m.settle(stepResult{fail: &stepFailure{FailureDependency, fmt.Sprintf("dependency %s has not completed", d.name)}, sc: m.scope(f, fl)})
-			return false
-		}
-	}
-	return true
-}
-
 // begin starts an attempt of step s: emits its call, or enters its workflow.
-func (m *Machine) begin(f *frame, fl *flow, s *step, attempt int) {
+// Unless blocking, a receive step is left in flight and the next step follows.
+func (m *Machine) begin(f *frame, fl *flow, s *step, attempt int, blocking bool) {
 	sc := m.scope(f, fl)
 	if s.workflow == "" {
 		call, err := m.call(sc, fl, s, attempt)
@@ -179,6 +184,10 @@ func (m *Machine) begin(f *frame, fl *flow, s *step, attempt int) {
 			return
 		}
 		m.st.Pending = append(m.st.Pending, effect{Call: &call})
+		if s.kind == KindReceive && !blocking {
+			f.InFlight = append(f.InFlight, inflight{Step: f.Step, Seq: call.Seq, Attempt: attempt})
+			f.next()
+		}
 		return
 	}
 	in, err := m.wf.checkInputs(s.workflow, evalInputs(s.inputs, sc))
