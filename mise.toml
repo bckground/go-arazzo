@@ -1,0 +1,9 @@
+[tools]
+go = "1.27.4"
+golangci-lint = "2.15.0"
+
+[tasks.test]
+run = "go test -race ./..."
+
+[tasks.lint]
+run = "golangci-lint run"
