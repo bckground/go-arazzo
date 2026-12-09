@@ -18,6 +18,9 @@ func (c *Client) baseTransport() (*http.Transport, error) {
 	if !ok {
 		return nil, fmt.Errorf("httpclient: mutualTLS needs an *http.Transport, got %T", rt)
 	}
+	if t.DialTLSContext != nil || t.DialTLS != nil { //nolint:staticcheck // legacy hook also bypasses TLSClientConfig
+		return nil, errors.New("httpclient: mutualTLS needs a transport without DialTLS or DialTLSContext")
+	}
 	return t, nil
 }
 
@@ -54,6 +57,7 @@ func (c *Client) mutualTLSClient(key string) (*http.Client, error) {
 		return nil, err
 	}
 	t := base.Clone()
+	t.TLSNextProto = nil // no pool shared with an external HTTP/2 implementation
 	cfg := t.TLSClientConfig
 	if cfg == nil {
 		cfg = &tls.Config{}

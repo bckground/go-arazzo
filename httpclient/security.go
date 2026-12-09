@@ -25,6 +25,17 @@ func (s *security) apply(r *request) {
 
 // resolveSecurity returns the first alternative whose secrets all resolve.
 func (c *Client) resolveSecurity(ctx context.Context, alts []engine.SecurityRequirement) (*security, error) {
+	for _, alt := range alts {
+		n := 0
+		for _, s := range alt {
+			if s.Type == "mutualTLS" {
+				n++
+			}
+		}
+		if n > 1 {
+			return nil, errors.New("httpclient: security alternative holds more than one mutualTLS scheme")
+		}
+	}
 	unmet := map[string]bool{}
 	for _, alt := range alts {
 		sec, missing, err := c.resolveAlternative(ctx, alt)
@@ -70,9 +81,6 @@ func (c *Client) resolveAlternative(ctx context.Context, alt engine.SecurityRequ
 		case "oauth2", "openIdConnect":
 			f, err = c.bearer(ctx, s)
 		case "mutualTLS":
-			if sec.mtlsKey != "" {
-				return nil, nil, fmt.Errorf("httpclient: alternative holds more than one mutualTLS scheme")
-			}
 			if _, err = c.certificate(ctx, s.Key); err == nil {
 				sec.mtlsKey = s.Key
 			}
@@ -116,14 +124,15 @@ func (c *Client) apiKey(ctx context.Context, s engine.SecurityScheme) (func(*req
 		}, nil
 	case "query":
 		return func(r *request) {
-			if !r.params[paramKey("query", s.Name)] {
+			if !r.params[paramKey("query", s.Name)] && !queryHas(r.querystring, s.Name) {
 				r.query = append(r.query, escape(s.Name)+"="+escape(v))
+				r.redact = append(r.redact, s.Name)
 			}
 		}, nil
 	case "cookie":
 		return func(r *request) {
 			if !r.params[paramKey("cookie", s.Name)] {
-				r.cookies = append(r.cookies, escape(s.Name)+"="+escape(v))
+				r.cookies = append(r.cookies, s.Name+"="+v)
 			}
 		}, nil
 	}

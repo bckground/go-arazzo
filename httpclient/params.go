@@ -17,6 +17,7 @@ import (
 type request struct {
 	*http.Request
 	querystring string
+	redact      []string // names of query parameters added by security schemes
 	query       []string // encoded fragments
 	cookies     []string
 	params      map[string]bool // paramKey of each step parameter
@@ -29,7 +30,7 @@ func (r *request) commit() {
 		q = append([]string{r.querystring}, q...)
 	}
 	r.URL.RawQuery = strings.Join(q, "&")
-	if len(r.cookies) > 0 {
+	if len(r.cookies) > 0 && !r.params[paramKey("header", "Cookie")] {
 		r.Header.Set("Cookie", strings.Join(r.cookies, "; "))
 	}
 }
@@ -228,20 +229,18 @@ func serializeForm(name string, v any, st string, explode bool) []string {
 		return []string{n + "=" + strings.Join(items(v, escape), sep)}
 	case map[string]any:
 		ps := pairs(v, escape)
-		out := make([]string, len(ps))
 		switch {
 		case st == "deepObject":
+			out := make([]string, len(ps))
 			for i, p := range ps {
 				out[i] = n + "[" + p.k + "]=" + p.v
 			}
+			return out
 		case explode:
-			for i, p := range ps {
-				out[i] = p.k + "=" + p.v
-			}
+			return kvs(ps)
 		default:
 			return []string{n + "=" + strings.Join(flat(ps), sep)}
 		}
-		return out
 	default:
 		return []string{n + "=" + escape(scalar(v))}
 	}
@@ -255,11 +254,7 @@ func serializeSimple(v any, explode bool, esc func(string) string) string {
 	case map[string]any:
 		ps := pairs(v, esc)
 		if explode {
-			out := make([]string, len(ps))
-			for i, p := range ps {
-				out[i] = p.k + "=" + p.v
-			}
-			return strings.Join(out, ",")
+			return strings.Join(kvs(ps), ",")
 		}
 		return strings.Join(flat(ps), ",")
 	default:
@@ -315,4 +310,39 @@ func kvs(ps []pair) []string {
 		out[i] = p.k + "=" + p.v
 	}
 	return out
+}
+
+// queryHas reports whether the raw query has a parameter called name.
+func queryHas(raw, name string) bool {
+	for _, frag := range strings.Split(raw, "&") {
+		k, _, _ := strings.Cut(frag, "=")
+		if k, err := url.QueryUnescape(k); err == nil && k == name {
+			return true
+		}
+	}
+	return false
+}
+
+// redactedURL replaces the values of the named query parameters with REDACTED.
+func redactedURL(raw string, names []string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		raw, _, _ = strings.Cut(raw, "?")
+		return raw
+	}
+	frags := strings.Split(u.RawQuery, "&")
+	for i, frag := range frags {
+		k, _, _ := strings.Cut(frag, "=")
+		uk, err := url.QueryUnescape(k)
+		if err != nil {
+			continue
+		}
+		for _, n := range names {
+			if uk == n {
+				frags[i] = k + "=REDACTED"
+			}
+		}
+	}
+	u.RawQuery = strings.Join(frags, "&")
+	return u.String()
 }

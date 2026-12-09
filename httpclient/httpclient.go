@@ -140,6 +140,9 @@ func (c *Client) Do(ctx context.Context, call engine.Call) (engine.Result, error
 		}
 		sec.apply(req)
 		if sec.mtlsKey != "" {
+			if req.URL.Scheme != "https" {
+				return engine.Result{}, fmt.Errorf("httpclient: mutualTLS scheme %q needs an https URL", sec.mtlsKey)
+			}
 			if hc, err = c.mutualTLSClient(sec.mtlsKey); err != nil {
 				return engine.Result{}, err
 			}
@@ -148,6 +151,10 @@ func (c *Client) Do(ctx context.Context, call engine.Call) (engine.Result, error
 	req.commit()
 	resp, err := hc.Do(req.Request)
 	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = &url.Error{Op: ue.Op, URL: redactedURL(ue.URL, req.redact), Err: ue.Err}
+		}
 		return engine.Result{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -160,6 +167,6 @@ func (c *Client) Do(ctx context.Context, call engine.Call) (engine.Result, error
 		Headers:     resp.Header,
 		Body:        body,
 		ContentType: resp.Header.Get("Content-Type"),
-		URL:         resp.Request.URL.String(),
+		URL:         redactedURL(resp.Request.URL.String(), req.redact),
 	}, nil
 }

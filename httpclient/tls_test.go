@@ -11,8 +11,10 @@ import (
 	"encoding/pem"
 	"errors"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -84,6 +86,11 @@ func (s *mtlsServer) peers() []string {
 
 func newMTLSServer(t *testing.T, trusted ...testCert) *mtlsServer {
 	t.Helper()
+	return newMTLSServerAuth(t, tls.RequireAndVerifyClientCert, trusted...)
+}
+
+func newMTLSServerAuth(t *testing.T, auth tls.ClientAuthType, trusted ...testCert) *mtlsServer {
+	t.Helper()
 	pool := x509.NewCertPool()
 	for _, c := range trusted {
 		pool.AddCert(c.x509)
@@ -91,10 +98,14 @@ func newMTLSServer(t *testing.T, trusted ...testCert) *mtlsServer {
 	s := &mtlsServer{}
 	s.Server = httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
-		s.cns = append(s.cns, r.TLS.PeerCertificates[0].Subject.CommonName)
+		cn := ""
+		if len(r.TLS.PeerCertificates) > 0 {
+			cn = r.TLS.PeerCertificates[0].Subject.CommonName
+		}
+		s.cns = append(s.cns, cn)
 		s.mu.Unlock()
 	}))
-	s.TLS = &tls.Config{ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool}
+	s.TLS = &tls.Config{ClientAuth: auth, ClientCAs: pool}
 	s.StartTLS()
 	t.Cleanup(s.Close)
 	return s
@@ -150,16 +161,20 @@ func TestMutualTLSFromPEMSecret(t *testing.T) {
 
 func TestMutualTLSMalformedPEM(t *testing.T) {
 	a := newTestCert(t, "a")
-	srv := newMTLSServer(t, a)
+	srv := newMTLSServerAuth(t, tls.VerifyClientCertIfGiven, a)
 	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL), WithHTTPClient(srv.Client()),
-		WithSecrets(secrets(map[string]string{"mtls": "not pem"})))
+		WithSecrets(secrets(map[string]string{"mtls": "not pem", "bearer": "t"})))
 	if err != nil {
 		t.Fatal(err)
 	}
 	call := mtlsCall()
-	call.Security = append(call.Security, engine.SecurityRequirement{})
-	if _, err := c.Do(context.Background(), call); err == nil {
+	call.Security = append(call.Security, engine.SecurityRequirement{{Key: "bearer", Type: "http", Scheme: "bearer"}}, engine.SecurityRequirement{})
+	_, err = c.Do(context.Background(), call)
+	if err == nil {
 		t.Fatal("want error")
+	}
+	if !strings.Contains(err.Error(), "PEM") || strings.Contains(err.Error(), "unmet") {
+		t.Fatalf("err = %v, want a PEM failure", err)
 	}
 	if len(srv.peers()) != 0 {
 		t.Fatal("request was sent")
@@ -230,15 +245,143 @@ func TestMutualTLSRotation(t *testing.T) {
 }
 
 func TestMutualTLSCertificateFuncNotFound(t *testing.T) {
-	a := newTestCert(t, "a")
-	srv := newMTLSServer(t, a)
+	srv, rec := newServer(t)
 	certs := func(context.Context, string) (*tls.Certificate, error) { return nil, ErrSecretNotFound }
+	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL), WithCertificates(certs),
+		WithSecrets(secrets(map[string]string{"bearer": "t"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := mtlsCall()
+	if _, err := c.Do(context.Background(), call); err == nil || !strings.Contains(err.Error(), "mtls") {
+		t.Fatalf("err = %v", err)
+	}
+	if rec.count() != 0 {
+		t.Fatal("request was sent")
+	}
+	call.Security = append(call.Security, engine.SecurityRequirement{{Key: "bearer", Type: "http", Scheme: "bearer"}})
+	if _, err := c.Do(context.Background(), call); err != nil {
+		t.Fatal(err)
+	}
+	if req, _ := rec.last(t); req.Header.Get("Authorization") != "Bearer t" {
+		t.Fatalf("Authorization = %q", req.Header.Get("Authorization"))
+	}
+}
+
+func TestMutualTLSConnectionsStayApart(t *testing.T) {
+	a, b := newTestCert(t, "a"), newTestCert(t, "b")
+	srv := newMTLSServerAuth(t, tls.VerifyClientCertIfGiven, a, b)
+	certs := func(_ context.Context, key string) (*tls.Certificate, error) {
+		switch key {
+		case "m1":
+			return &a.cert, nil
+		case "m2":
+			return &b.cert, nil
+		}
+		return nil, ErrSecretNotFound
+	}
 	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL), WithHTTPClient(srv.Client()), WithCertificates(certs))
 	if err != nil {
 		t.Fatal(err)
 	}
+	call := func(key string) engine.Call {
+		cl := engine.Call{Operation: engine.Operation{Method: "get", Path: "/"}}
+		if key != "" {
+			cl.Security = []engine.SecurityRequirement{{{Key: key, Type: "mutualTLS"}}}
+		}
+		return cl
+	}
+	for _, key := range []string{"m1", "m2", "m1", "", "m2"} {
+		if _, err := c.Do(context.Background(), call(key)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{"a", "b", "a", "", "b"}
+	got := srv.peers()
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("peers = %v, want %v", got, want)
+	}
+}
+
+func TestMutualTLSIgnoresBaseTransportCertificates(t *testing.T) {
+	a, b := newTestCert(t, "a"), newTestCert(t, "b")
+	srv := newMTLSServer(t, a) // trusts only a
+	hc := srv.Client()
+	base := hc.Transport.(*http.Transport)
+	base.TLSClientConfig.Certificates = []tls.Certificate{a.cert}
+	certs := func(context.Context, string) (*tls.Certificate, error) { return &b.cert, nil }
+	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL), WithHTTPClient(hc), WithCertificates(certs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := c.mutualTLSClient("mtls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(m.Transport.(*http.Transport).TLSClientConfig.Certificates); n != 0 {
+		t.Fatalf("clone keeps %d base certificates", n)
+	}
+	if len(base.TLSClientConfig.Certificates) != 1 {
+		t.Fatal("base transport was modified")
+	}
+	// b is not trusted: the base certificate a must not be used instead.
 	if _, err := c.Do(context.Background(), mtlsCall()); err == nil {
-		t.Fatal("want error")
+		t.Fatal("want handshake failure")
+	}
+	if got := srv.peers(); len(got) != 0 {
+		t.Fatalf("server accepted %v", got)
+	}
+}
+
+func TestMutualTLSCloneDropsExternalHTTP2(t *testing.T) {
+	base := &http.Transport{TLSNextProto: map[string]func(string, *tls.Conn) http.RoundTripper{}}
+	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL("https://x.test"), WithHTTPClient(&http.Client{Transport: base}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := c.mutualTLSClient("mtls")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Transport.(*http.Transport).TLSNextProto != nil {
+		t.Fatal("clone keeps TLSNextProto")
+	}
+}
+
+func TestMutualTLSRequiresHTTPS(t *testing.T) {
+	a := newTestCert(t, "a")
+	srv, rec := newServer(t)
+	certs := func(context.Context, string) (*tls.Certificate, error) { return &a.cert, nil }
+	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL), WithCertificates(certs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Do(context.Background(), mtlsCall()); err == nil || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("err = %v", err)
+	}
+	if rec.count() != 0 {
+		t.Fatal("request was sent")
+	}
+}
+
+func TestTwoMutualTLSSchemesInOneAlternative(t *testing.T) {
+	srv, rec := newServer(t)
+	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := engine.Call{
+		Operation: engine.Operation{Method: "get", Path: "/"},
+		Security: []engine.SecurityRequirement{
+			{{Key: "m1", Type: "mutualTLS"}, {Key: "m2", Type: "mutualTLS"}},
+			{},
+		},
+	}
+	if _, err := c.Do(context.Background(), call); err == nil || !strings.Contains(err.Error(), "mutualTLS") {
+		t.Fatalf("err = %v", err)
+	}
+	if rec.count() != 0 {
+		t.Fatal("request was sent")
 	}
 }
 
@@ -248,12 +391,17 @@ func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r)
 
 func TestNewTransportRequirement(t *testing.T) {
 	custom := &http.Client{Transport: rtFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("x") })}
+	dialer := &http.Client{Transport: &http.Transport{DialTLSContext: func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("x") }}}
+	legacyDialer := &http.Client{Transport: &http.Transport{DialTLS: func(string, string) (net.Conn, error) { return nil, errors.New("x") }}} //nolint:staticcheck // legacy hook under test
 	tests := []struct {
 		name    string
 		doc     string
 		hc      *http.Client
 		wantErr bool
 	}{
+		{"mutualTLS with DialTLSContext", mtlsDoc, dialer, true},
+		{"mutualTLS with DialTLS", mtlsDoc, legacyDialer, true},
+		{"no mutualTLS with DialTLSContext", emptyDoc, dialer, false},
 		{"mutualTLS with custom transport", mtlsDoc, custom, true},
 		{"mutualTLS with default client", mtlsDoc, nil, false},
 		{"mutualTLS with http.Transport", mtlsDoc, &http.Client{Transport: &http.Transport{}}, false},

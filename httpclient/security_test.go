@@ -3,6 +3,7 @@ package httpclient
 import (
 	"context"
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -243,5 +244,123 @@ func TestStepParameterWinsOverSecurity(t *testing.T) {
 			req, _ := rec.last(t)
 			tt.check(t, req.Header.Get, req.URL.RawQuery)
 		})
+	}
+}
+
+func TestAPIKeyCookieIsVerbatim(t *testing.T) {
+	srv, rec := newServer(t)
+	c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL), WithSecrets(secrets(map[string]string{"k": "a=b/c"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Do(context.Background(), engine.Call{
+		Operation: engine.Operation{Method: "get", Path: "/"},
+		Security:  []engine.SecurityRequirement{{{Key: "k", Type: "apiKey", In: "cookie", Name: "sid"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req, _ := rec.last(t); req.Header.Get("Cookie") != "sid=a=b/c" {
+		t.Fatalf("Cookie = %q", req.Header.Get("Cookie"))
+	}
+}
+
+func TestCookieHeaderParameterWins(t *testing.T) {
+	srv, rec := newServer(t)
+	c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL), WithSecrets(secrets(map[string]string{"k": "secret"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Do(context.Background(), engine.Call{
+		Operation: engine.Operation{Method: "get", Path: "/"},
+		Parameters: []engine.Parameter{
+			{Name: "cookie", In: "header", Value: "mine=1"},
+			{Name: "c", In: "cookie", Value: "x"},
+		},
+		Security: []engine.SecurityRequirement{{{Key: "k", Type: "apiKey", In: "cookie", Name: "sid"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req, _ := rec.last(t); req.Header.Get("Cookie") != "mine=1" {
+		t.Fatalf("Cookie = %q", req.Header.Get("Cookie"))
+	}
+}
+
+func TestQuerystringAndAPIKeyQuery(t *testing.T) {
+	tests := []struct {
+		name, qs, want string
+	}{
+		{"scheme appended", "a=1", "a=1&key=secret"},
+		{"step wins", "b=2&key=mine", "b=2&key=mine"},
+		{"prefix is not a match", "keyx=1", "keyx=1&key=secret"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, rec := newServer(t)
+			c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL), WithSecrets(secrets(map[string]string{"k": "secret"})))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = c.Do(context.Background(), engine.Call{
+				Operation:  engine.Operation{Method: "get", Path: "/"},
+				Parameters: []engine.Parameter{{Name: "qs", In: "querystring", Value: tt.qs}},
+				Security:   []engine.SecurityRequirement{{{Key: "k", Type: "apiKey", In: "query", Name: "key"}}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if req, _ := rec.last(t); req.URL.RawQuery != tt.want {
+				t.Fatalf("query = %q, want %q", req.URL.RawQuery, tt.want)
+			}
+		})
+	}
+}
+
+func TestSecretsAreRedacted(t *testing.T) {
+	scheme := engine.SecurityScheme{Key: "k", Type: "apiKey", In: "query", Name: "key"}
+	srv, rec := newServer(t)
+	c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL), WithSecrets(secrets(map[string]string{"k": "s3cr3t"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := engine.Call{
+		Operation:  engine.Operation{Method: "get", Path: "/p"},
+		Parameters: []engine.Parameter{{Name: "q", In: "query", Value: "visible"}},
+		Security:   []engine.SecurityRequirement{{scheme}},
+	}
+	res, err := c.Do(context.Background(), call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := srv.URL + "/p?q=visible&key=REDACTED"; res.URL != want {
+		t.Fatalf("URL = %q, want %q", res.URL, want)
+	}
+	if req, _ := rec.last(t); req.URL.RawQuery != "q=visible&key=s3cr3t" {
+		t.Fatalf("server query = %q", req.URL.RawQuery)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = c.Do(ctx, call)
+	if err == nil {
+		t.Fatal("want error")
+	}
+	if strings.Contains(err.Error(), "s3cr3t") || !strings.Contains(err.Error(), "key=REDACTED") {
+		t.Fatalf("err = %q", err)
+	}
+	var ue *url.Error
+	if !errors.Is(err, context.Canceled) || !errors.As(err, &ue) {
+		t.Fatalf("err %v lost its cause", err)
+	}
+
+	// A step-supplied parameter of the same name is not redacted.
+	call.Parameters = append(call.Parameters, engine.Parameter{Name: "key", In: "query", Value: "mine"})
+	res, err = c.Do(context.Background(), call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := srv.URL + "/p?q=visible&key=mine"; res.URL != want {
+		t.Fatalf("URL = %q, want %q", res.URL, want)
 	}
 }
