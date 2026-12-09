@@ -31,7 +31,7 @@ type scenario struct {
 	trace     []string                   // effects, as rendered by trace
 	slept     time.Duration              // virtual time spent in sleeps
 	fails     engine.FailureKind         // empty: success
-	cancelled []string                   // effects cancelled in some completion order, sorted
+	cancelled map[string][]string        // effects cancelled, sorted, by completion order as printed by fmt; absent: none
 }
 
 // effectFreeLoop fails its step without a call, then retries it with goto.
@@ -350,7 +350,7 @@ var scenarios = []scenario{
 		name: "async: end join failure cancels the other receive", fixture: "async.arazzo.yaml", workflow: "pair",
 		replies: map[string][]engine.Result{"pair/confirm#1": {message(`{"status": "bad"}`)}, "pair/ship#1": {message(`{"status": "bad"}`)}},
 		trace:   []string{"pair/confirm#1", "pair/ship#1"}, fails: engine.FailureCriteria,
-		cancelled: []string{"pair/ship#1"},
+		cancelled: map[string][]string{"[0]": {"pair/ship#1"}},
 	},
 	{
 		name: "async: join, success goto", fixture: "async.arazzo.yaml", workflow: "actions",
@@ -385,7 +385,7 @@ var scenarios = []scenario{
 		name: "async: workflow failure cancels", fixture: "async.arazzo.yaml", workflow: "cancel",
 		replies: map[string][]engine.Result{"cancel/confirm#1": {message(`{}`)}, "cancel/ping#1": {jsonResult(500, `{}`)}},
 		trace:   []string{"cancel/confirm#1", "cancel/ping#1"}, fails: engine.FailureCriteria,
-		cancelled: []string{"cancel/confirm#1"},
+		cancelled: map[string][]string{"[1]": {"cancel/confirm#1"}},
 	},
 	{
 		name: "async: goto workflowId cancels", fixture: "async.arazzo.yaml", workflow: "cancel",
@@ -393,7 +393,7 @@ var scenarios = []scenario{
 			"cancel/confirm#1": {message(`{}`)}, "cancel/ping#1": {jsonResult(200, `{"away": true}`)}, "elsewhere/e#1": {jsonResult(200, `{}`)},
 		},
 		trace:     []string{"cancel/confirm#1", "cancel/ping#1", "elsewhere/e#1"},
-		cancelled: []string{"cancel/confirm#1"},
+		cancelled: map[string][]string{"[1 0]": {"cancel/confirm#1"}},
 	},
 	{
 		name: "async: sub-workflow", fixture: "async.arazzo.yaml", workflow: "outer",
@@ -410,6 +410,93 @@ var scenarios = []scenario{
 			"again/ping#1":    {jsonResult(200, `{"again": true}`), jsonResult(200, `{}`)},
 		},
 		trace: []string{"again/confirm#1", "again/ping#1", "again/confirm#1", "again/ping#1"},
+	},
+	{
+		name: "async: inherited parameters join", fixture: "async.arazzo.yaml", workflow: "inherited",
+		replies: map[string][]engine.Result{"inherited/confirm#1": {message(`{"orderId": 5}`)}, "inherited/use#1": {jsonResult(200, `{}`)}},
+		trace:   []string{"inherited/confirm#1", "inherited/use#1"},
+	},
+	{
+		name: "async: retry at the end join, with Sleep and detour", fixture: "async.arazzo.yaml", workflow: "endretry",
+		replies: map[string][]engine.Result{
+			"endretry/confirm#1": {message(`{"status": "bad"}`)}, "endretry/ping#1": {jsonResult(200, `{}`)},
+			"endretry/refresh#1": {jsonResult(200, `{}`)}, "endretry/confirm#2": {message(`{"status": "ok", "orderId": 7}`)},
+		},
+		trace: []string{"endretry/confirm#1", "endretry/ping#1", "sleep 1s", "endretry/refresh#1", "endretry/confirm#2"},
+		slept: time.Second,
+	},
+	{
+		name: "async: sub-workflow fails, caller recovers", fixture: "async.arazzo.yaml", workflow: "outerfail",
+		inputs: map[string]any{"recover": true},
+		replies: map[string][]engine.Result{
+			"outerfail/confirm#1": {message(`{"orderId": 7}`)}, "innerfail/ship#1": {message(`{}`)},
+			"innerfail/x#1": {jsonResult(500, `{}`)}, "outerfail/tail#1": {jsonResult(200, `{}`)},
+		},
+		trace: []string{"outerfail/confirm#1", "innerfail/ship#1", "innerfail/x#1", "outerfail/tail#1"},
+		cancelled: map[string][]string{
+			"[0 1 0]": {"innerfail/ship#1"}, "[2 0 0]": {"innerfail/ship#1"}, "[2 1 0]": {"innerfail/ship#1"},
+		},
+	},
+	{
+		name: "async: sub-workflow fails, caller fails", fixture: "async.arazzo.yaml", workflow: "outerfail",
+		replies: map[string][]engine.Result{
+			"outerfail/confirm#1": {message(`{}`)}, "innerfail/ship#1": {message(`{}`)}, "innerfail/x#1": {jsonResult(500, `{}`)},
+		},
+		trace: []string{"outerfail/confirm#1", "innerfail/ship#1", "innerfail/x#1"}, fails: engine.FailureSubworkflow,
+		cancelled: map[string][]string{
+			"[0 1]": {"innerfail/ship#1"}, "[1 1]": {"outerfail/confirm#1"},
+			"[2]": {"innerfail/ship#1", "outerfail/confirm#1"},
+		},
+	},
+	{
+		name: "async: goto leaves a receive in flight for the end join", fixture: "async.arazzo.yaml", workflow: "skip",
+		replies: map[string][]engine.Result{
+			"skip/confirm#1": {message(`{"orderId": 7}`)}, "skip/ping#1": {jsonResult(200, `{}`)}, "skip/last#1": {jsonResult(200, `{}`)},
+		},
+		trace: []string{"skip/confirm#1", "skip/ping#1", "skip/last#1"},
+	},
+	{
+		name: "async: detour adopts the in-flight receive", fixture: "async.arazzo.yaml", workflow: "adopt",
+		replies: map[string][]engine.Result{
+			"adopt/confirm#1": {message(`{"status": "ok", "loop": true, "orderId": 7}`)},
+			"adopt/a#1":       {jsonResult(500, `{}`)}, "adopt/a#2": {jsonResult(200, `{}`)},
+		},
+		trace: []string{"adopt/confirm#1", "adopt/a#1", "adopt/a#2"},
+	},
+	{
+		name: "async: adopted receive fails the detour", fixture: "async.arazzo.yaml", workflow: "adopt",
+		replies: map[string][]engine.Result{"adopt/confirm#1": {message(`{"status": "bad"}`)}, "adopt/a#1": {jsonResult(500, `{}`)}},
+		trace:   []string{"adopt/confirm#1", "adopt/a#1"}, fails: engine.FailureDetour,
+	},
+	{
+		name: "async: detour target joins its dependency", fixture: "async.arazzo.yaml", workflow: "detourjoin",
+		replies: map[string][]engine.Result{
+			"detourjoin/confirm#1": {message(`{"orderId": 7}`)}, "detourjoin/a#1": {jsonResult(500, `{}`)},
+			"detourjoin/use#1": {jsonResult(200, `{}`)}, "detourjoin/a#2": {jsonResult(200, `{}`)},
+		},
+		trace: []string{"detourjoin/confirm#1", "detourjoin/a#1", "detourjoin/use#1", "detourjoin/a#2"},
+	},
+	{
+		name: "async: detour target with a missing dependency", fixture: "async.arazzo.yaml", workflow: "detourmissing",
+		replies: map[string][]engine.Result{"detourmissing/a#1": {jsonResult(500, `{}`)}},
+		trace:   []string{"detourmissing/a#1"}, fails: engine.FailureDetour,
+	},
+	{
+		name: "async: a receive re-running for its join joins first", fixture: "async.arazzo.yaml", workflow: "rerun",
+		replies: map[string][]engine.Result{
+			"rerun/first#1": {message(`{"status": "bad"}`)}, "rerun/second#1": {message(`{"ok": true}`)},
+			"rerun/first#2": {message(`{"status": "ok"}`)},
+		},
+		trace: []string{"rerun/first#1", "rerun/second#1", "rerun/first#2"},
+	},
+	{
+		name: "async: a join for a detour target retries, then the detour resumes", fixture: "async.arazzo.yaml", workflow: "detourrejoin",
+		replies: map[string][]engine.Result{
+			"detourrejoin/confirm#1": {message(`{"status": "bad"}`)}, "detourrejoin/a#1": {jsonResult(500, `{}`)},
+			"detourrejoin/confirm#2": {message(`{"status": "ok"}`)}, "detourrejoin/use#1": {jsonResult(200, `{}`)},
+			"detourrejoin/a#2": {jsonResult(200, `{}`)},
+		},
+		trace: []string{"detourrejoin/confirm#1", "detourrejoin/a#1", "detourrejoin/confirm#2", "detourrejoin/use#1", "detourrejoin/a#2"},
 	},
 	{
 		name: "loop guard: no effect", workflow: "w", src: head10 + `workflows:
@@ -431,19 +518,27 @@ func TestReplay(t *testing.T) {
 	for _, s := range scenarios {
 		t.Run(s.name, func(t *testing.T) {
 			orders := s.completionOrders(t)
-			var cancelled []string
+			ran := map[string]bool{}
 			for _, order := range orders {
+				key := fmt.Sprint(order)
+				ran[key] = true
+				check := func(t *testing.T) {
+					got := s.replayOrder(t, order)
+					slices.Sort(got)
+					if want := s.cancelled[key]; !slices.Equal(got, want) {
+						t.Errorf("cancelled = %v, want %v", got, want)
+					}
+				}
 				if len(orders) == 1 {
-					cancelled = s.replayOrder(t, order)
+					check(t)
 					continue
 				}
-				t.Run(fmt.Sprintf("order %v", order), func(t *testing.T) {
-					cancelled = append(cancelled, s.replayOrder(t, order)...)
-				})
+				t.Run("order "+key, check)
 			}
-			slices.Sort(cancelled)
-			if cancelled = slices.Compact(cancelled); !slices.Equal(cancelled, s.cancelled) {
-				t.Errorf("cancelled in some order = %v, want %v", cancelled, s.cancelled)
+			for key := range s.cancelled {
+				if !ran[key] {
+					t.Errorf("cancellations expected for order %s, which does not occur", key)
+				}
 			}
 		})
 	}
@@ -468,7 +563,7 @@ func (s scenario) completionOrders(t *testing.T) [][]int {
 			choices, widths = append(choices, c), append(widths, len(inFlight))
 			return inFlight[c]
 		}
-		e := s.newEngine(w, nil, nil, next)
+		e, _ := s.newEngine(w, nil, nil, next)
 		if _, err := e.Run(); err != nil {
 			t.Fatalf("order %v: %v", prefix, err)
 		}
@@ -496,7 +591,7 @@ func pick(order []int) func([]int) int {
 func (s scenario) replayOrder(t *testing.T, order []int) []string {
 	w := s.compile(t)
 	checker := &staleChecker{}
-	e := s.newEngine(w, nil, checker.wrap, pick(order))
+	e, answered := s.newEngine(w, nil, checker.wrap, pick(order))
 	began := time.Now()
 	want, err := e.Run()
 	if err != nil {
@@ -528,7 +623,7 @@ func (s scenario) replayOrder(t *testing.T, order []int) []string {
 	t.Run("fresh runs emit identical effects", func(t *testing.T) {
 		first := commandsJSON(t, hist)
 		for i := range 10 {
-			again := s.newEngine(s.compile(t), nil, nil, pick(order))
+			again, _ := s.newEngine(s.compile(t), nil, nil, pick(order))
 			if _, err := again.Run(); err != nil {
 				t.Fatalf("run %d: %v", i, err)
 			}
@@ -540,7 +635,7 @@ func (s scenario) replayOrder(t *testing.T, order []int) []string {
 
 	t.Run("crash after every event", func(t *testing.T) {
 		crashes := 0
-		e := s.newEngine(w, func(int) bool { crashes++; return true }, nil, pick(order))
+		e, _ := s.newEngine(w, func(int) bool { crashes++; return true }, nil, pick(order))
 		got, err := e.Run()
 		if errors.Is(err, replay.ErrNonDeterminism) {
 			t.Fatalf("replay diverged: %v", err)
@@ -570,7 +665,7 @@ func (s scenario) replayOrder(t *testing.T, order []int) []string {
 		}
 		for at := 0; at <= answers; at++ {
 			c := &checkpointer{w: into, at: at}
-			e := s.newEngine(w, nil, c.wrap, pick(order))
+			e, _ := s.newEngine(w, nil, c.wrap, pick(order))
 			got, err := e.Run()
 			if err != nil {
 				t.Fatalf("restored after %d answers: %v", at, err)
@@ -593,7 +688,22 @@ func (s scenario) replayOrder(t *testing.T, order []int) []string {
 			labels = append(labels, trace([]engine.Effect{eff})[0])
 		}
 	}
+	for label, rs := range s.replies {
+		if used := answered[label] + count(labels, label); used != len(rs) {
+			t.Errorf("%s: %d of %d replies used or cancelled", label, used, len(rs))
+		}
+	}
 	return labels
+}
+
+func count(labels []string, label string) int {
+	n := 0
+	for _, l := range labels {
+		if l == label {
+			n++
+		}
+	}
+	return n
 }
 
 func (s scenario) compile(t *testing.T) *engine.Workflow {
@@ -607,7 +717,8 @@ func (s scenario) compile(t *testing.T) *engine.Workflow {
 // newEngine returns a replay engine that starts w with the scenario's inputs and
 // answers calls with its replies, or its results in execution order. wrap, if
 // set, wraps each started machine; next picks which in-flight effect completes.
-func (s scenario) newEngine(w *engine.Workflow, crash func(int) bool, wrap func(*engine.Machine) (replay.Machine, error), next func([]int) int) *replay.Engine {
+// It also returns how many replies each call has used.
+func (s scenario) newEngine(w *engine.Workflow, crash func(int) bool, wrap func(*engine.Machine) (replay.Machine, error), next func([]int) int) (*replay.Engine, map[string]int) {
 	n, answered := 0, map[string]int{}
 	return replay.New(replay.Options{
 		Start: func() (replay.Machine, error) {
@@ -638,7 +749,7 @@ func (s scenario) newEngine(w *engine.Workflow, crash func(int) bool, wrap func(
 		},
 		Next:  next,
 		Crash: crash,
-	})
+	}), answered
 }
 
 // checkExecutions asserts each scheduled effect ended once, completed or
