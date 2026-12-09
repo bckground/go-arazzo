@@ -221,3 +221,25 @@ func TestRetryCounterResetsWhenControlLeaves(t *testing.T) {
 	}
 	checkOutcome(t, out, map[string]any{}, nil)
 }
+
+func TestDetourWorkflowInvalidInputs(t *testing.T) {
+	doc := inlineDoc(t, head10+`workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: loginUser
+        successCriteria:
+          - condition: $statusCode == 200
+        onFailure:
+          - {name: again, type: retry, workflowId: strict}
+  - workflowId: strict
+    inputs: {type: object, minProperties: 1}
+    steps:
+      - {stepId: b, operationId: loginUser}
+`)
+	effects, out := driveEffects(t, start(t, compile(t, doc, "w"), nil), jsonResult(500, `{}`))
+	if len(effects) != 1 {
+		t.Errorf("effects = %v, want one call", trace(effects))
+	}
+	checkOutcome(t, out, nil, &engine.Failure{Workflow: "w", Step: "a", Kind: engine.FailureInput, Message: "strict"})
+}

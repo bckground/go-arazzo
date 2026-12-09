@@ -107,3 +107,89 @@ func TestTailCallRecordsReplacedWorkflows(t *testing.T) {
 	}
 	checkOutcome(t, out, map[string]any{"body": "e", "chainBody": "e", "chainIn": json.Number("1"), "echoIn": nil}, nil)
 }
+
+func TestDependenciesOfEnteredTargets(t *testing.T) {
+	doc := inlineDoc(t, head10+`workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: loginUser
+        successCriteria:
+          - condition: $statusCode == 200
+        onSuccess:
+          - {name: jump, type: goto, workflowId: t, criteria: [{condition: $response.body#/jump == true}]}
+        onFailure:
+          - {name: again, type: retry, workflowId: t}
+  - workflowId: t
+    dependsOn: [d]
+    steps:
+      - {stepId: y, operationId: loginUser}
+  - workflowId: d
+    steps:
+      - {stepId: x, operationId: loginUser}
+`)
+	w := compile(t, doc, "w")
+	tests := []struct {
+		name    string
+		results []engine.Result
+		trace   []string
+	}{
+		{"goto target", []engine.Result{jsonResult(200, `{"jump": true}`), jsonResult(200, `{}`), jsonResult(200, `{}`)},
+			[]string{"w/a#1", "d/x#1", "t/y#1"}},
+		{"detour target", []engine.Result{jsonResult(500, `{}`), jsonResult(200, `{}`), jsonResult(200, `{}`), jsonResult(200, `{}`)},
+			[]string{"w/a#1", "d/x#1", "t/y#1", "w/a#2"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			effects, out := driveEffects(t, start(t, w, nil), tt.results...)
+			if got := trace(effects); !slices.Equal(got, tt.trace) {
+				t.Errorf("effects = %v, want %v", got, tt.trace)
+			}
+			if out.Failure != nil {
+				t.Errorf("failure = %+v", out.Failure)
+			}
+		})
+	}
+}
+
+func TestTailCallChainRecordsEveryHop(t *testing.T) {
+	doc := inlineDoc(t, head10+`workflows:
+  - workflowId: parent
+    steps:
+      - stepId: run
+        workflowId: a
+        parameters: [{name: n, value: 1}]
+    outputs:
+      a: $workflows.a.outputs.v
+      aIn: $workflows.a.inputs.n
+      b: $workflows.b.outputs.v
+      c: $workflows.c.outputs.v
+  - workflowId: a
+    inputs: {type: object, properties: {n: {type: integer}}}
+    steps:
+      - stepId: s
+        operationId: loginUser
+        onSuccess: [{name: hop, type: goto, workflowId: b}]
+    outputs:
+      v: $inputs.n
+  - workflowId: b
+    steps:
+      - stepId: s
+        operationId: loginUser
+        outputs: {body: $response.body}
+        onSuccess: [{name: hop, type: goto, workflowId: c}]
+    outputs:
+      v: $steps.s.outputs.body
+  - workflowId: c
+    steps:
+      - {stepId: s, operationId: loginUser, outputs: {body: $response.body}}
+    outputs:
+      v: $steps.s.outputs.body
+`)
+	effects, out := driveEffects(t, start(t, compile(t, doc, "parent"), nil),
+		jsonResult(200, `{}`), jsonResult(200, `{}`), jsonResult(200, `"done"`))
+	if got, want := trace(effects), []string{"a/s#1", "b/s#1", "c/s#1"}; !slices.Equal(got, want) {
+		t.Errorf("effects = %v, want %v", got, want)
+	}
+	checkOutcome(t, out, map[string]any{"a": "done", "aIn": json.Number("1"), "b": "done", "c": "done"}, nil)
+}
