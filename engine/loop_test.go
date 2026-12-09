@@ -14,7 +14,7 @@ func TestEffectFreeLoopFails(t *testing.T) {
 		name string
 		root string
 		src  string
-		want engine.Failure // Message unchecked; Workflow and Step checked when Workflow is set
+		want engine.Failure // Message unchecked
 	}{
 		{
 			name: "failure goto to itself",
@@ -87,17 +87,28 @@ func TestEffectFreeLoopFails(t *testing.T) {
     steps:
       - {stepId: b, workflowId: x}
 `,
-			want: engine.Failure{Kind: engine.FailureLoop},
+			want: engine.Failure{Workflow: "x", Step: "a", Kind: engine.FailureLoop},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			w := compile(t, inlineDoc(t, tt.src), tt.root)
-			done := make(chan *engine.Machine, 1)
-			go func() { done <- start(t, w, nil) }()
+			type started struct {
+				m   *engine.Machine
+				err error
+			}
+			done := make(chan started, 1)
+			go func() {
+				m, err := w.Start(nil)
+				done <- started{m, err}
+			}()
 			var m *engine.Machine
 			select {
-			case m = <-done:
+			case s := <-done:
+				if s.err != nil {
+					t.Fatalf("start: %v", s.err)
+				}
+				m = s.m
 			case <-time.After(10 * time.Second):
 				t.Fatal("Start did not return")
 			}
@@ -106,8 +117,7 @@ func TestEffectFreeLoopFails(t *testing.T) {
 				t.Fatalf("outcome = %+v, %v; want a loop failure", out, ok)
 			}
 			f := *out.Failure
-			if f.Kind != engine.FailureLoop || f.Message == "" ||
-				(tt.want.Workflow != "" && (f.Workflow != tt.want.Workflow || f.Step != tt.want.Step)) {
+			if f.Kind != engine.FailureLoop || f.Message == "" || f.Workflow != tt.want.Workflow || f.Step != tt.want.Step {
 				t.Errorf("failure = %+v, want %+v", f, tt.want)
 			}
 			if p := m.Pending(); len(p) != 0 {
