@@ -74,23 +74,30 @@ func (m *Machine) pop() frame {
 
 // enter pushes workflow id with empty inputs; invalid inputs fail the current workflow.
 func (m *Machine) enter(f *frame, s *step, id string, ret returnKind) {
-	in, err := m.wf.checkInputs(id, map[string]any{})
-	if err != nil {
-		m.fail(Failure{Workflow: f.Workflow, Step: s.id, Kind: FailureInput, Message: err.Error()})
-		return
+	if in, ok := m.targetInputs(f, s, id); ok {
+		m.push(id, in, ret)
 	}
-	m.push(id, in, ret)
 }
 
 // tailCall replaces the top frame with workflow id, run with empty inputs.
 func (m *Machine) tailCall(f *frame, s *step, id string) {
-	in, err := m.wf.checkInputs(id, map[string]any{})
-	if err != nil {
-		m.fail(Failure{Workflow: f.Workflow, Step: s.id, Kind: FailureInput, Message: err.Error()})
+	in, ok := m.targetInputs(f, s, id)
+	if !ok {
 		return
 	}
 	rep := append(slices.Clone(f.Replaced), replaced{Workflow: f.Workflow, Inputs: f.Inputs})
 	*f = frame{Workflow: id, Inputs: in, Return: f.Return, Replaced: rep, Attempt: 1, Outputs: map[string]map[string]any{}}
+}
+
+// targetInputs checks empty inputs for an action's target workflow id. If they
+// are invalid, the current workflow fails (input) and ok is false.
+func (m *Machine) targetInputs(f *frame, s *step, id string) (map[string]any, bool) {
+	in, err := m.wf.checkInputs(id, map[string]any{})
+	if err != nil {
+		m.fail(Failure{Workflow: f.Workflow, Step: s.id, Kind: FailureInput, Message: err.Error()})
+		return nil, false
+	}
+	return in, true
 }
 
 // succeed ends the top frame's workflow successfully.

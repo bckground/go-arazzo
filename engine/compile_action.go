@@ -23,32 +23,36 @@ type rawAction struct {
 }
 
 func (c *compiler) successActions(l loc, field string, ras []*arazzo.ReusableSuccessAction, index map[string]int) []action {
-	var out []action
-	for i, ra := range ras {
-		if ra == nil {
-			continue
+	return compileActions(c, l, field, ras, index, func(a *arazzo.SuccessAction) rawAction {
+		return rawAction{
+			name: a.Name, kind: actionKind(a.Type), stepID: a.StepID, workflowID: a.WorkflowID,
+			parameters: len(a.Parameters) > 0, criteria: a.Criteria,
 		}
-		if a := ra.Get(c.doc.Arazzo.Components); a != nil {
-			out = append(out, c.action(l, fmt.Sprintf("%s[%d]", field, i), rawAction{
-				name: a.Name, kind: actionKind(a.Type), stepID: a.StepID, workflowID: a.WorkflowID,
-				parameters: len(a.Parameters) > 0, criteria: a.Criteria,
-			}, index))
-		}
-	}
-	return out
+	})
 }
 
 func (c *compiler) failureActions(l loc, field string, ras []*arazzo.ReusableFailureAction, index map[string]int) []action {
+	return compileActions(c, l, field, ras, index, func(a *arazzo.FailureAction) rawAction {
+		return rawAction{
+			name: a.Name, kind: actionKind(a.Type), stepID: a.StepID, workflowID: a.WorkflowID,
+			retryAfter: a.RetryAfter, retryLimit: a.RetryLimit, parameters: len(a.Parameters) > 0, criteria: a.Criteria,
+		}
+	})
+}
+
+// compileActions resolves reusable actions and compiles each through raw.
+func compileActions[T any, R interface {
+	comparable
+	Get(*arazzo.Components) *T
+}](c *compiler, l loc, field string, ras []R, index map[string]int, raw func(*T) rawAction) []action {
+	var none R
 	var out []action
 	for i, ra := range ras {
-		if ra == nil {
+		if ra == none {
 			continue
 		}
 		if a := ra.Get(c.doc.Arazzo.Components); a != nil {
-			out = append(out, c.action(l, fmt.Sprintf("%s[%d]", field, i), rawAction{
-				name: a.Name, kind: actionKind(a.Type), stepID: a.StepID, workflowID: a.WorkflowID,
-				retryAfter: a.RetryAfter, retryLimit: a.RetryLimit, parameters: len(a.Parameters) > 0, criteria: a.Criteria,
-			}, index))
+			out = append(out, c.action(l, fmt.Sprintf("%s[%d]", field, i), raw(a), index))
 		}
 	}
 	return out
