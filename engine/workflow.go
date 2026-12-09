@@ -31,6 +31,9 @@ type flow struct {
 // step is one compiled step: an operation step, or a workflow step when workflow is set.
 type step struct {
 	id        string
+	doc       int       // position in the document
+	deps      []stepDep // dependsOn, in list order
+	refs      []int     // steps whose outputs its own definition reads, in document order
 	workflow  string  // workflow steps: the target workflow
 	inputs    []param // workflow steps: input name and value
 	onSuccess []action
@@ -43,6 +46,14 @@ type step struct {
 	security  []SecurityRequirement
 	criteria  []criterion
 	outputs   []output
+}
+
+// stepDep is a dependsOn entry: a step of this workflow, or of workflow when set.
+type stepDep struct {
+	name     string // as written
+	step     int    // index of a step of this workflow; -1 for another workflow's
+	workflow string
+	id       string // step ID
 }
 
 type param struct {

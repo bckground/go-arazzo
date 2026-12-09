@@ -1,0 +1,57 @@
+arazzo: 1.1.0
+info:
+  title: Step dependencies
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: ordered
+    steps:
+      - stepId: report
+        operationId: loginUser
+        dependsOn: [fetch]
+        parameters:
+          - {name: username, in: query, value: $steps.fetch.outputs.name}
+        onSuccess:
+          - {name: again, type: goto, stepId: fetch, criteria: [{condition: $statusCode == 202}]}
+      - stepId: login
+        operationId: loginUser
+        outputs:
+          token: $response.body
+      - stepId: fetch
+        operationId: findPetsByStatus
+        parameters:
+          - {name: status, in: query, value: $steps.login.outputs.token}
+        outputs:
+          name: $response.body#/0/name
+    outputs:
+      name: $steps.fetch.outputs.name
+  - workflowId: skipped
+    steps:
+      - stepId: a
+        operationId: loginUser
+        onSuccess:
+          - {name: skip, type: goto, stepId: c, criteria: [{condition: $statusCode == 204}]}
+      - stepId: b
+        operationId: loginUser
+      - stepId: c
+        operationId: loginUser
+        dependsOn: [b]
+        onFailure:
+          - {name: recover, type: goto, stepId: b}
+  - workflowId: setup
+    steps:
+      - {stepId: s, operationId: loginUser}
+  - workflowId: main
+    dependsOn: [setup]
+    steps:
+      - stepId: m
+        operationId: loginUser
+        dependsOn: [$workflows.setup.steps.s]
+  - workflowId: orphan
+    steps:
+      - stepId: o
+        operationId: loginUser
+        dependsOn: [$workflows.setup.steps.s]

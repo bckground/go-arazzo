@@ -58,6 +58,7 @@ func (c *compiler) workflow(w *arazzo.Workflow) *flow {
 		}
 	}
 	fl.outputs = c.outputs(l, w.Outputs)
+	c.order(l, fl, slices.ContainsFunc(w.Steps, func(s *arazzo.Step) bool { return s != nil && len(s.DependsOn) > 0 }))
 	return fl
 }
 
@@ -66,16 +67,14 @@ type actions struct{ success, failure []action }
 
 func (c *compiler) step(workflowID string, s *arazzo.Step, inherited []rawParam, index map[string]int, shared actions) *step {
 	l := loc{workflow: workflowID, step: s.StepID}
-	st := &step{id: s.StepID}
-	if len(s.DependsOn) > 0 {
-		c.fail(l, "dependsOn", unsupported("step dependsOn"))
-	}
+	st := &step{id: s.StepID, doc: index[s.StepID], deps: c.stepDeps(l, s, index)}
+	own := c.resolveParams(s.Parameters)
 	if s.WorkflowID != nil {
 		st.workflow, _ = c.workflowRef(l, "workflowId", *s.WorkflowID)
 		if s.Timeout != nil {
 			c.fail(l, "timeout", errors.New("workflow steps cannot have a timeout"))
 		}
-		st.inputs = c.inputs(l, "parameters", c.resolveParams(s.Parameters), inherited)
+		st.inputs = c.inputs(l, "parameters", own, inherited)
 	} else {
 		t, ok := c.target(l, s)
 		if ok {
@@ -85,7 +84,7 @@ func (c *compiler) step(workflowID string, s *arazzo.Step, inherited []rawParam,
 		if s.Timeout != nil {
 			st.timeout = time.Duration(*s.Timeout) * time.Millisecond
 		}
-		st.params = c.params(l, c.resolveParams(s.Parameters), inherited)
+		st.params = c.params(l, own, inherited)
 		if rb := s.RequestBody; rb != nil {
 			st.body = c.body(l, rb, t.mediaType)
 		}
@@ -99,8 +98,11 @@ func (c *compiler) step(workflowID string, s *arazzo.Step, inherited []rawParam,
 		}
 	}
 	st.outputs = c.outputs(l, s.Outputs)
-	st.onSuccess = merge(c.successActions(l, "onSuccess", s.OnSuccess, index), shared.success)
-	st.onFailure = merge(c.failureActions(l, "onFailure", s.OnFailure, index), shared.failure)
+	success := c.successActions(l, "onSuccess", s.OnSuccess, index)
+	failure := c.failureActions(l, "onFailure", s.OnFailure, index)
+	st.refs = ownRefs(st, own, slices.Concat(success, failure), index)
+	st.onSuccess = merge(success, shared.success)
+	st.onFailure = merge(failure, shared.failure)
 	return st
 }
 
@@ -172,12 +174,7 @@ func (c *compiler) resolveParams(ps []*arazzo.ReusableParameter) []rawParam {
 // params merges own and inherited parameters: own ones, then inherited ones
 // they do not override (key: name and in; header names case-insensitive).
 func (c *compiler) params(l loc, own, inherited []rawParam) []param {
-	key := func(p rawParam) string {
-		if p.in == "header" {
-			return p.in + ":" + strings.ToLower(p.name)
-		}
-		return p.in + ":" + p.name
-	}
+	key := func(p rawParam) string { return paramKey(p.name, p.in) }
 	seen := map[string]bool{}
 	merged := append([]rawParam(nil), own...)
 	for _, p := range own {
@@ -203,6 +200,14 @@ func (c *compiler) params(l loc, own, inherited []rawParam) []param {
 		out = append(out, param{name: p.name, in: p.in, value: v})
 	}
 	return out
+}
+
+// paramKey identifies a parameter: name and in; header names case-insensitive.
+func paramKey(name, in string) string {
+	if in == "header" {
+		return in + ":" + strings.ToLower(name)
+	}
+	return in + ":" + name
 }
 
 func (c *compiler) outputs(l loc, outs arazzo.Outputs) []output {

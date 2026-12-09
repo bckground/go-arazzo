@@ -90,15 +90,31 @@ workflows:
 			finding: engine.Finding{Workflow: "w", Step: "a", Field: "action"},
 		},
 		{
-			name: "step dependsOn",
+			name: "step order cycle",
 			src: head11 + `workflows:
   - workflowId: w
     steps:
-      - {stepId: a, operationId: loginUser}
-      - {stepId: b, operationId: loginUser, dependsOn: [a]}
+      - {stepId: x, operationId: loginUser}
+      - {stepId: a, operationId: loginUser, dependsOn: [b], outputs: {name: $response.body}}
+      - stepId: b
+        operationId: loginUser
+        parameters: [{name: username, in: query, value: $steps.a.outputs.name}]
 `,
-			want: "dependsOn", unsupported: true,
-			finding: engine.Finding{Workflow: "w", Step: "b", Field: "dependsOn"},
+			want:    "cycle",
+			finding: engine.Finding{Workflow: "w", Field: "steps"},
+		},
+		{
+			name: "step dependsOn in another document",
+			src: head11 + `  - {name: remote, url: ./remote.arazzo.yaml, type: arazzo}
+workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: $sourceDescriptions.petstore.loginUser
+        dependsOn: [$sourceDescriptions.remote.remote.steps.r]
+`,
+			want: "other Arazzo documents", unsupported: true,
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "dependsOn[0]"},
 		},
 		{
 			name: "workflow in another document",

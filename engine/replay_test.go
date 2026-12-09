@@ -216,6 +216,28 @@ var scenarios = []scenario{
 		trace:   []string{"setup/s#1"}, fails: engine.FailureDependency,
 	},
 	{
+		name: "step dependsOn: order and goto", fixture: "step-depends.arazzo.yaml", workflow: "ordered",
+		results: []engine.Result{
+			jsonResult(200, `"tok"`), jsonResult(200, `[{"name": "rex"}]`), jsonResult(202, `{}`),
+			jsonResult(200, `[{"name": "max"}]`), jsonResult(200, `{}`),
+		},
+		trace: []string{"ordered/login#1", "ordered/fetch#1", "ordered/report#1", "ordered/fetch#1", "ordered/report#1"},
+	},
+	{
+		name: "step dependsOn: missing dependency recovered", fixture: "step-depends.arazzo.yaml", workflow: "skipped",
+		results: []engine.Result{jsonResult(204, `{}`), jsonResult(200, `{}`), jsonResult(200, `{}`)},
+		trace:   []string{"skipped/a#1", "skipped/b#1", "skipped/c#1"},
+	},
+	{
+		name: "step dependsOn: step of a completed workflow", fixture: "step-depends.arazzo.yaml", workflow: "main",
+		results: []engine.Result{jsonResult(200, `{}`), jsonResult(200, `{}`)},
+		trace:   []string{"setup/s#1", "main/m#1"},
+	},
+	{
+		name: "step dependsOn: step of a workflow that has not run", fixture: "step-depends.arazzo.yaml", workflow: "orphan",
+		fails: engine.FailureDependency,
+	},
+	{
 		name: "workflows: completed runs", fixture: "workflows.arazzo.yaml", workflow: "twice",
 		results: []engine.Result{jsonResult(200, `{}`), jsonResult(200, `{}`), jsonResult(200, `{}`)},
 		trace:   []string{"echo/e#1", "twice/check#1", "echo/e#1"},

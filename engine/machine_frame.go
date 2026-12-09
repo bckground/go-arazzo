@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 )
 
@@ -33,6 +34,7 @@ type frame struct {
 type replaced struct {
 	Workflow string         `json:"workflow"`
 	Inputs   map[string]any `json:"inputs"`
+	Steps    []string       `json:"steps,omitempty"` // IDs of the steps that succeeded, sorted
 }
 
 // detour is a retry's target: a step index, or a workflow when Workflow is set.
@@ -86,7 +88,7 @@ func (m *Machine) tailCall(f *frame, s *step, id string, inputs map[string]any) 
 	if !ok {
 		return
 	}
-	rep := append(slices.Clone(f.Replaced), replaced{Workflow: f.Workflow, Inputs: f.Inputs})
+	rep := append(slices.Clone(f.Replaced), replaced{Workflow: f.Workflow, Inputs: f.Inputs, Steps: succeeded(f)})
 	*f = frame{Workflow: id, Inputs: in, Return: f.Return, Replaced: rep, Attempt: 1, Outputs: map[string]map[string]any{}}
 }
 
@@ -106,9 +108,9 @@ func (m *Machine) succeed() {
 	f, fl := m.top()
 	outs := evalOutputs(fl.outputs, m.scope(f, fl))
 	for _, r := range f.Replaced {
-		m.st.Completed[r.Workflow] = run{Inputs: r.Inputs, Outputs: outs}
+		m.st.Completed[r.Workflow] = run{Inputs: r.Inputs, Outputs: outs, Steps: r.Steps}
 	}
-	m.st.Completed[f.Workflow] = run{Inputs: f.Inputs, Outputs: outs}
+	m.st.Completed[f.Workflow] = run{Inputs: f.Inputs, Outputs: outs, Steps: succeeded(f)}
 	done := m.pop()
 	if len(m.st.Frames) == 0 {
 		m.st.Outcome = &Outcome{Outputs: outs}
@@ -141,6 +143,11 @@ func (m *Machine) fail(failure Failure) {
 	case returnDependency:
 		m.fail(Failure{Workflow: p.Workflow, Kind: FailureDependency, Message: "dependency " + failureText(failure)})
 	}
+}
+
+// succeeded lists the IDs of the frame's steps that succeeded, sorted.
+func succeeded(f *frame) []string {
+	return slices.Sorted(maps.Keys(f.Outputs))
 }
 
 func failureText(f Failure) string {

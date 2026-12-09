@@ -34,6 +34,7 @@ type effect struct {
 type run struct {
 	Inputs  map[string]any `json:"inputs"`
 	Outputs map[string]any `json:"outputs"`
+	Steps   []string       `json:"steps,omitempty"` // IDs of the steps that succeeded, sorted
 }
 
 // Pending returns the unanswered effects, by Seq. The caller owns the result.
@@ -131,7 +132,9 @@ func (m *Machine) advance() {
 		case f.Step >= len(fl.steps):
 			m.succeed()
 		default:
-			m.begin(f, fl, fl.steps[f.Step], f.Attempt)
+			if s := fl.steps[f.Step]; m.ready(f, fl, s) {
+				m.begin(f, fl, s, f.Attempt)
+			}
 		}
 	}
 }
@@ -145,6 +148,25 @@ func (m *Machine) abort(f *frame, fl *flow) {
 	}
 	m.st.Frames = nil
 	m.st.Outcome = &Outcome{Failure: &failure}
+}
+
+// ready checks step s's dependsOn prerequisites. A dependency that has not
+// completed fails the step (dependency).
+func (m *Machine) ready(f *frame, fl *flow, s *step) bool {
+	for _, d := range s.deps {
+		var done bool
+		if d.workflow == "" {
+			_, done = f.Outputs[d.id]
+		} else {
+			r, ok := m.st.Completed[d.workflow]
+			done = ok && slices.Contains(r.Steps, d.id)
+		}
+		if !done {
+			m.settle(stepResult{fail: &stepFailure{FailureDependency, fmt.Sprintf("dependency %s has not completed", d.name)}, sc: m.scope(f, fl)})
+			return false
+		}
+	}
+	return true
 }
 
 // begin starts an attempt of step s: emits its call, or enters its workflow.
