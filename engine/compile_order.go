@@ -32,31 +32,48 @@ func (c *compiler) stepDeps(l loc, s *arazzo.Step, index map[string]int) []stepD
 }
 
 // ownRefs lists, in document order, the other steps whose outputs the step's
-// own definition reads. Inherited parameters and actions belong to the workflow.
+// own definition reads: what orders steps. Inherited parameters and actions
+// belong to the workflow.
 func ownRefs(st *step, own []rawParam, acts []action, index map[string]int) []int {
 	mine := map[string]bool{}
 	for _, p := range own {
 		mine[paramKey(p.name, p.in)] = true
 		mine[p.name] = true
 	}
-	var readers []interface{ StepRefs() []string }
+	var params, inputs []param
 	for _, p := range st.params {
 		if mine[paramKey(p.name, p.in)] {
-			readers = append(readers, p.value)
+			params = append(params, p)
 		}
 	}
 	for _, p := range st.inputs {
 		if mine[p.name] {
-			readers = append(readers, p.value)
+			inputs = append(inputs, p)
 		}
+	}
+	return stepRefs(st, params, inputs, acts, index)
+}
+
+// joinRefs lists, in document order, the other steps whose outputs the step
+// reads, inherited parameters and actions included: what it joins.
+func joinRefs(st *step, index map[string]int) []int {
+	return stepRefs(st, st.params, st.inputs, slices.Concat(st.onSuccess, st.onFailure), index)
+}
+
+// stepRefs lists, in document order, the other steps whose outputs the given
+// parts of st read. A receive's request body is never sent, so it reads nothing.
+func stepRefs(st *step, params, inputs []param, acts []action, index map[string]int) []int {
+	var readers []interface{ StepRefs() []string }
+	for _, p := range slices.Concat(params, inputs) {
+		readers = append(readers, p.value)
 	}
 	if st.correlation != nil {
 		readers = append(readers, st.correlation)
 	}
-	if st.body != nil && st.body.payload != nil {
-		readers = append(readers, st.body.payload)
-	}
-	if st.body != nil {
+	if st.body != nil && st.kind != KindReceive {
+		if st.body.payload != nil {
+			readers = append(readers, st.body.payload)
+		}
 		for _, r := range st.body.replacements {
 			readers = append(readers, r)
 		}
@@ -148,10 +165,12 @@ func (c *compiler) order(l loc, fl *flow, usesDependsOn bool) {
 				s.deps[k].step = pos[s.deps[k].step]
 			}
 		}
-		for k := range s.refs {
-			s.refs[k] = pos[s.refs[k]]
+		for _, refs := range [][]int{s.refs, s.joins} {
+			for k := range refs {
+				refs[k] = pos[refs[k]]
+			}
+			slices.SortFunc(refs, func(a, b int) int { return steps[a].doc - steps[b].doc })
 		}
-		slices.SortFunc(s.refs, func(a, b int) int { return steps[a].doc - steps[b].doc })
 		for _, acts := range [][]action{s.onSuccess, s.onFailure} {
 			for k := range acts {
 				if acts[k].step >= 0 {

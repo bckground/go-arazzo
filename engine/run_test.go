@@ -297,7 +297,9 @@ func TestRunCancelledDuringSleep(t *testing.T) {
 // funcClient answers calls with do.
 type funcClient func(ctx context.Context, call engine.Call) (engine.Result, error)
 
-func (f funcClient) Do(ctx context.Context, call engine.Call) (engine.Result, error) { return f(ctx, call) }
+func (f funcClient) Do(ctx context.Context, call engine.Call) (engine.Result, error) {
+	return f(ctx, call)
+}
 
 func asyncExecutable(t *testing.T, workflow string, clients engine.Clients) *engine.Executable {
 	t.Helper()

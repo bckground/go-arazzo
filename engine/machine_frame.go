@@ -27,7 +27,7 @@ type frame struct {
 	Attempt  int                       `json:"attempt"`            // attempt of the current step activation
 	Retries  map[string]int            `json:"retries,omitempty"`  // retries taken in this activation, by action name
 	Detour   *detour                   `json:"detour,omitempty"`   // retry detour due or running
-	Join     *int                      `json:"join,omitempty"`     // the current step re-runs blocking for a join before this step; past the last: workflow end
+	Join     *activation               `json:"join,omitempty"`     // set while the current step re-runs blocking for a join: the activation to resume
 	InFlight []inflight                `json:"inFlight,omitempty"` // receive steps started without blocking, in start order
 	Outputs  map[string]map[string]any `json:"outputs"`            // step outputs by step ID
 }
@@ -65,10 +65,20 @@ func (f *frame) moveTo(i int) {
 	f.Step, f.Attempt, f.Retries, f.Detour, f.Join = i, 1, nil, nil, nil
 }
 
-// next moves on from the current step: back to the join it re-ran for, else to the following step.
+// activation is a step activation, suspended while a step it joins re-runs.
+type activation struct {
+	Step    int            `json:"step"`
+	Attempt int            `json:"attempt"`
+	Retries map[string]int `json:"retries,omitempty"`
+	Detour  *detour        `json:"detour,omitempty"`
+	Join    *activation    `json:"join,omitempty"`
+}
+
+// next moves on from the current step: back to the activation suspended for
+// its join, else to the following step.
 func (f *frame) next() {
-	if f.Join != nil {
-		f.moveTo(*f.Join)
+	if a := f.Join; a != nil {
+		f.Step, f.Attempt, f.Retries, f.Detour, f.Join = a.Step, a.Attempt, a.Retries, a.Detour, a.Join
 		return
 	}
 	f.moveTo(f.Step + 1)

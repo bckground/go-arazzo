@@ -209,3 +209,191 @@ workflows:
             criteria: [{condition: $response.body#/again == true}]
     outputs:
       orderId: $steps.confirm.outputs.orderId
+
+  # Inherited workflow parameters read a receive's outputs: steps using them join it.
+  - workflowId: inherited
+    parameters:
+      - {name: petId, in: path, value: $steps.confirm.outputs.orderId}
+    steps:
+      - stepId: confirm
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+        parameters:
+          - {name: X-Filter, in: header, value: urgent}
+        outputs:
+          orderId: $message.payload#/orderId
+      - stepId: use
+        operationId: $sourceDescriptions.petstore.getPetById
+
+  # A retry at the end join: Sleep, detour, then the receive again, blocking.
+  - workflowId: endretry
+    steps:
+      - stepId: confirm
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+        successCriteria:
+          - condition: $message.payload#/status == 'ok'
+        onFailure:
+          - {name: again, type: retry, retryAfter: 1, stepId: refresh}
+        outputs:
+          orderId: $message.payload#/orderId
+      - stepId: ping
+        operationId: $sourceDescriptions.petstore.loginUser
+        onSuccess:
+          - {name: done, type: end}
+      - stepId: refresh
+        operationId: $sourceDescriptions.petstore.loginUser
+    outputs:
+      orderId: $steps.confirm.outputs.orderId
+
+  # A sub-workflow fails while the caller has a receive in flight.
+  - workflowId: outerfail
+    inputs:
+      type: object
+      properties:
+        recover: {type: boolean}
+    steps:
+      - stepId: confirm
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+        outputs:
+          orderId: $message.payload#/orderId
+      - stepId: sub
+        workflowId: innerfail
+        onFailure:
+          - {name: recover, type: goto, stepId: tail, criteria: [{condition: $inputs.recover == true}]}
+      - stepId: skipped
+        operationId: $sourceDescriptions.petstore.loginUser
+      - stepId: tail
+        operationId: $sourceDescriptions.petstore.loginUser
+    outputs:
+      orderId: $steps.confirm.outputs.orderId
+  - workflowId: innerfail
+    steps:
+      - stepId: ship
+        operationId: $sourceDescriptions.orders.shipOrder
+        action: receive
+      - stepId: x
+        operationId: $sourceDescriptions.petstore.loginUser
+        successCriteria:
+          - condition: $statusCode == 200
+
+  # A goto skips the step that would join a receive; the end joins it.
+  - workflowId: skip
+    steps:
+      - stepId: confirm
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+        outputs:
+          orderId: $message.payload#/orderId
+      - stepId: ping
+        operationId: $sourceDescriptions.petstore.loginUser
+        onSuccess:
+          - {name: jump, type: goto, stepId: last}
+      - stepId: mid
+        operationId: $sourceDescriptions.petstore.getPetById
+        parameters:
+          - {name: petId, in: path, value: $steps.confirm.outputs.orderId}
+      - stepId: last
+        operationId: $sourceDescriptions.petstore.loginUser
+    outputs:
+      orderId: $steps.confirm.outputs.orderId
+
+  # A retry detour to an in-flight receive adopts it.
+  - workflowId: adopt
+    steps:
+      - stepId: confirm
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+        successCriteria:
+          - condition: $message.payload#/status == 'ok'
+        onSuccess:
+          - {name: loop, type: goto, stepId: confirm, criteria: [{condition: $message.payload#/loop == true}]}
+        outputs:
+          orderId: $message.payload#/orderId
+      - stepId: a
+        operationId: $sourceDescriptions.petstore.loginUser
+        successCriteria:
+          - condition: $statusCode == 200
+        onFailure:
+          - {name: again, type: retry, stepId: confirm}
+    outputs:
+      orderId: $steps.confirm.outputs.orderId
+
+  # A retry detour target joins what it depends on first.
+  - workflowId: detourjoin
+    steps:
+      - stepId: confirm
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+        outputs:
+          orderId: $message.payload#/orderId
+      - stepId: a
+        operationId: $sourceDescriptions.petstore.loginUser
+        successCriteria:
+          - condition: $statusCode == 200
+        onFailure:
+          - {name: again, type: retry, stepId: use}
+        onSuccess:
+          - {name: done, type: end}
+      - stepId: use
+        operationId: $sourceDescriptions.petstore.getPetById
+        dependsOn: [confirm]
+        parameters:
+          - {name: petId, in: path, value: $steps.confirm.outputs.orderId}
+
+  # A retry detour target whose dependency has not completed fails the detour.
+  - workflowId: detourmissing
+    steps:
+      - stepId: a
+        operationId: $sourceDescriptions.petstore.loginUser
+        successCriteria:
+          - condition: $statusCode == 200
+        onFailure:
+          - {name: again, type: retry, stepId: use}
+      - stepId: use
+        operationId: $sourceDescriptions.petstore.loginUser
+        dependsOn: [later]
+      - stepId: later
+        operationId: $sourceDescriptions.petstore.loginUser
+
+  # A receive re-running for its join first joins what it reads (here through
+  # an inherited action), like any step start.
+  - workflowId: rerun
+    failureActions:
+      - name: again
+        type: retry
+        criteria: [{condition: $steps.second.outputs.ok == null}]
+    steps:
+      - stepId: first
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+        successCriteria:
+          - condition: $message.payload#/status == 'ok'
+      - stepId: second
+        operationId: $sourceDescriptions.orders.shipOrder
+        action: receive
+        outputs:
+          ok: $message.payload#/ok
+
+  # A join made for a detour target retries; the retry with its detour resumes.
+  - workflowId: detourrejoin
+    steps:
+      - stepId: confirm
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+        successCriteria:
+          - condition: $message.payload#/status == 'ok'
+        onFailure:
+          - {name: again, type: retry}
+      - stepId: a
+        operationId: $sourceDescriptions.petstore.loginUser
+        successCriteria:
+          - condition: $statusCode == 200
+        onFailure:
+          - {name: again, type: retry, stepId: use}
+        onSuccess:
+          - {name: done, type: end}
+      - stepId: use
+        operationId: $sourceDescriptions.petstore.loginUser
+        dependsOn: [confirm]

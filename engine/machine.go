@@ -111,7 +111,8 @@ const maxTransitions = 10000
 
 // advance runs the top frame until it awaits an effect or the machine
 // finishes: dependencies first, then a due detour, then the current step, or
-// at the workflow's end its in-flight steps, in document order. It counts the
+// at the workflow's end its in-flight steps, in document order. Every step
+// start is prepared first. A detour to an in-flight step adopts that run. It counts the
 // transitions since the last effect emitted.
 func (m *Machine) advance() {
 	for n := 0; m.st.Outcome == nil && !m.blocked(); n++ {
@@ -128,12 +129,28 @@ func (m *Machine) advance() {
 			if _, done := m.st.Completed[dep]; !done {
 				m.push(dep, f.Inputs, returnDependency)
 			}
-		case f.Detour != nil && !f.Detour.Running:
+		case f.Detour != nil && !f.Detour.Running && f.Detour.Workflow != "":
 			f.Detour.Running = true
-			if f.Detour.Workflow == "" {
-				m.begin(f, fl, fl.steps[f.Detour.Step], 1, true)
-			} else {
-				m.enter(f, fl.steps[f.Step], f.Detour.Workflow, f.Detour.Inputs, returnDetour)
+			m.enter(f, fl.steps[f.Step], f.Detour.Workflow, f.Detour.Inputs, returnDetour)
+		case f.Detour != nil && !f.Detour.Running:
+			i := f.Detour.Step
+			if k := f.inFlightStep(i); k >= 0 {
+				if f.InFlight[k].Settled == nil {
+					return
+				}
+				m.adopt(f, fl, k)
+				break
+			}
+			ready, wait, fail := m.prepare(f, fl, i)
+			switch {
+			case wait:
+				return
+			case fail != nil:
+				f.Detour.Running = true
+				m.settle(stepResult{fail: fail, sc: m.scope(f, fl)})
+			case ready:
+				f.Detour.Running = true
+				m.begin(f, fl, fl.steps[i], 1, true)
 			}
 		case f.Step >= len(fl.steps):
 			k := f.firstInFlight(fl)
@@ -143,17 +160,14 @@ func (m *Machine) advance() {
 				return
 			}
 		default:
-			s := fl.steps[f.Step]
-			if f.Join != nil {
-				m.begin(f, fl, s, f.Attempt, true)
-				break
-			}
-			ready, wait := m.prepare(f, fl, s)
-			if wait {
+			ready, wait, fail := m.prepare(f, fl, f.Step)
+			switch {
+			case wait:
 				return
-			}
-			if ready {
-				m.begin(f, fl, s, f.Attempt, false)
+			case fail != nil:
+				m.settle(stepResult{fail: fail, sc: m.scope(f, fl)})
+			case ready:
+				m.begin(f, fl, fl.steps[f.Step], f.Attempt, f.Join != nil)
 			}
 		}
 		if m.st.NextSeq != seq {
@@ -174,7 +188,8 @@ func (m *Machine) abort(f *frame, fl *flow) {
 }
 
 // begin starts an attempt of step s: emits its call, or enters its workflow.
-// Unless blocking, a receive step is left in flight and the next step follows.
+// Unless blocking (a detour, or a re-run for a join), a receive step is left
+// in flight and the next step follows.
 func (m *Machine) begin(f *frame, fl *flow, s *step, attempt int, blocking bool) {
 	sc := m.scope(f, fl)
 	if s.workflow == "" {

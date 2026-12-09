@@ -31,15 +31,20 @@ func (m *Machine) settle(r stepResult) {
 	}
 	switch {
 	case f.stepDetour():
-		f.Detour = nil
-		if r.fail != nil {
-			m.fail(Failure{Workflow: f.Workflow, Step: fl.steps[f.Step].id, Kind: FailureDetour,
-				Message: fmt.Sprintf("detour step %q failed (%s): %s", s.id, r.fail.Kind, r.fail.Message)})
-		}
+		m.endDetour(f, fl, s, r.fail)
 	case r.fail == nil:
 		m.onSuccess(f, fl, s, r.sc)
 	default:
 		m.onFailure(f, s, r)
+	}
+}
+
+// endDetour ends a step detour to s; its failure fails the workflow (detour).
+func (m *Machine) endDetour(f *frame, fl *flow, s *step, fail *stepFailure) {
+	f.Detour = nil
+	if fail != nil {
+		m.fail(Failure{Workflow: f.Workflow, Step: fl.steps[f.Step].id, Kind: FailureDetour,
+			Message: fmt.Sprintf("detour step %q failed (%s): %s", s.id, fail.Kind, fail.Message)})
 	}
 }
 

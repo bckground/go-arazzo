@@ -98,16 +98,17 @@ func (f *frame) firstInFlight(fl *flow) int {
 	return k
 }
 
-// prepare readies step s: it checks its dependsOn prerequisites in list order,
-// then joins the in-flight steps s waits for: dependencies, steps whose outputs
-// it reads, itself. One join or failure per call. ready: s may begin. wait:
-// the next join awaits a delivery. A dependency neither completed nor in
+// prepare readies step i to start: it checks its dependsOn prerequisites in
+// list order, then joins the in-flight steps it waits for: dependencies, steps
+// whose outputs it reads, itself. One join per call. ready: i may start. wait:
+// the next join awaits a delivery. fail: a dependency neither completed nor in
 // flight fails the step (dependency).
-func (m *Machine) prepare(f *frame, fl *flow, s *step) (ready, wait bool) {
+func (m *Machine) prepare(f *frame, fl *flow, i int) (ready, wait bool, fail *stepFailure) {
+	s := fl.steps[i]
 	for _, d := range s.deps {
 		if d.workflow == "" {
 			if k := f.inFlightStep(d.step); k >= 0 {
-				return false, m.joinOrWait(f, fl, k)
+				return false, m.joinOrWait(f, fl, k), nil
 			}
 			if _, ok := f.Outputs[d.id]; ok {
 				continue
@@ -115,15 +116,26 @@ func (m *Machine) prepare(f *frame, fl *flow, s *step) (ready, wait bool) {
 		} else if r, ok := m.st.Completed[d.workflow]; ok && slices.Contains(r.Steps, d.id) {
 			continue
 		}
-		m.settle(stepResult{fail: &stepFailure{FailureDependency, fmt.Sprintf("dependency %s has not completed", d.name)}, sc: m.scope(f, fl)})
-		return false, false
+		return false, false, &stepFailure{FailureDependency, fmt.Sprintf("dependency %s has not completed", d.name)}
 	}
-	for _, i := range append(slices.Clone(s.refs), f.Step) {
-		if k := f.inFlightStep(i); k >= 0 {
-			return false, m.joinOrWait(f, fl, k)
+	for _, j := range append(slices.Clone(s.joins), i) {
+		if k := f.inFlightStep(j); k >= 0 {
+			return false, m.joinOrWait(f, fl, k), nil
 		}
 	}
-	return true, false
+	return true, false, nil
+}
+
+// adopt ends a detour whose target was already in flight with that run's
+// settled result. Its actions are not applied.
+func (m *Machine) adopt(f *frame, fl *flow, k int) {
+	inf := f.InFlight[k]
+	f.InFlight = slices.Delete(f.InFlight, k, k+1)
+	s := fl.steps[inf.Step]
+	if inf.Settled.Failure == nil {
+		f.Outputs[s.id] = inf.Settled.Outputs
+	}
+	m.endDetour(f, fl, s, inf.Settled.Failure)
 }
 
 // joinOrWait joins in-flight step k of f if it has settled; else it reports
@@ -138,7 +150,8 @@ func (m *Machine) joinOrWait(f *frame, fl *flow, k int) bool {
 
 // join applies the settled result of in-flight step k at the current point, as
 // if the step had just completed here. Taking no action continues with the
-// joining step; a failure retry re-runs the step blocking, then returns here.
+// joining step; a failure retry re-runs the step blocking, then resumes the
+// suspended activation.
 func (m *Machine) join(f *frame, fl *flow, k int) {
 	inf := f.InFlight[k]
 	f.InFlight = slices.Delete(f.InFlight, k, k+1)
@@ -163,9 +176,9 @@ func (m *Machine) join(f *frame, fl *flow, k int) {
 	case taken.kind == actionGoto:
 		m.transfer(f, s, taken, sc)
 	default:
-		at := f.Step
+		suspended := &activation{Step: f.Step, Attempt: f.Attempt, Retries: f.Retries, Detour: f.Detour, Join: f.Join}
 		f.moveTo(inf.Step)
-		f.Attempt, f.Join = inf.Attempt, &at
+		f.Attempt, f.Join = inf.Attempt, suspended
 		m.retry(f, taken, nil, sc)
 	}
 }

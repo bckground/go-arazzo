@@ -216,6 +216,16 @@ func TestReceiveSteps(t *testing.T) {
 			outputs: map[string]any{"orderId": json.Number("7"), "shipmentId": json.Number("3")},
 		},
 		{
+			name: "a receive re-running for its join joins first", workflow: "rerun",
+			start: []string{"rerun/first#1", "rerun/second#1"},
+			deliveries: []delivery{
+				{"rerun/first#1", bad, []string{"rerun/second#1"}},
+				{"rerun/second#1", message(`{"ok": true}`), []string{"rerun/first#2"}},
+				{"rerun/first#2", ok, nil},
+			},
+			outputs: map[string]any{},
+		},
+		{
 			name: "starting a receive again joins it", workflow: "again",
 			start: []string{"again/confirm#1", "again/ping#1"},
 			deliveries: []delivery{
@@ -335,5 +345,66 @@ func TestRetryDetourToReceiveBlocks(t *testing.T) {
 	deliver(t, m, "w/confirm#1", message(`{}`))
 	if got, want := trace(m.Pending()), []string{"w/a#2"}; !slices.Equal(got, want) {
 		t.Fatalf("pending = %v, want %v (detour done before the retry)", got, want)
+	}
+}
+
+// TestJoinsBeforeReading: steps join the receives whose outputs they read,
+// through inherited parameters too, and so do retry detour targets.
+func TestJoinsBeforeReading(t *testing.T) {
+	doc := loadDoc(t, "async.arazzo.yaml")
+	t.Run("inherited parameter", func(t *testing.T) {
+		m := start(t, compile(t, doc, "inherited"), nil)
+		if got, want := trace(m.Pending()), []string{"inherited/confirm#1"}; !slices.Equal(got, want) {
+			t.Fatalf("pending = %v, want %v", got, want)
+		}
+		deliver(t, m, "inherited/confirm#1", message(`{"orderId": 5}`))
+		use := m.Pending()[0].(engine.Call)
+		if want := []engine.Parameter{{Name: "petId", In: "path", Value: json.Number("5")}}; !reflect.DeepEqual(use.Parameters, want) {
+			t.Errorf("use parameters = %+v, want %+v", use.Parameters, want)
+		}
+	})
+	t.Run("detour target", func(t *testing.T) {
+		m := start(t, compile(t, doc, "detourjoin"), nil)
+		deliver(t, m, "detourjoin/a#1", jsonResult(500, `{}`))
+		if got, want := trace(m.Pending()), []string{"detourjoin/confirm#1"}; !slices.Equal(got, want) {
+			t.Fatalf("pending = %v, want %v (the detour target waits for its dependency)", got, want)
+		}
+		deliver(t, m, "detourjoin/confirm#1", message(`{"orderId": 7}`))
+		use := m.Pending()[0].(engine.Call)
+		if want := []engine.Parameter{{Name: "petId", In: "path", Value: json.Number("7")}}; use.Step != "use" || !reflect.DeepEqual(use.Parameters, want) {
+			t.Errorf("detour call = %+v, want use with %+v", use, want)
+		}
+	})
+}
+
+// TestReceiveParameters: a receive passes its parameters; its request body is
+// ignored and reads no step outputs.
+func TestReceiveParameters(t *testing.T) {
+	m := start(t, compile(t, loadDoc(t, "async.arazzo.yaml"), "inherited"), nil)
+	confirm := m.Pending()[0].(engine.Call)
+	if want := []engine.Parameter{{Name: "X-Filter", In: "header", Value: "urgent"}}; !reflect.DeepEqual(confirm.Parameters, want) || confirm.Body != nil {
+		t.Errorf("receive = %+v, want parameters %+v and no body", confirm, want)
+	}
+
+	doc := inlineDoc(t, headAsync+`workflows:
+  - workflowId: w
+    steps:
+      - stepId: first
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+        outputs: {id: $message.payload#/id}
+      - stepId: second
+        operationId: $sourceDescriptions.orders.shipOrder
+        action: receive
+        requestBody:
+          payload: {x: $steps.first.outputs.id, y: $steps.third.outputs.id}
+      - stepId: third
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+        outputs: {id: $message.payload#/id}
+`)
+	m = start(t, compile(t, doc, "w"), nil)
+	if got, want := trace(m.Pending()), []string{"w/first#1", "w/second#1", "w/third#1"}; !slices.Equal(got, want) {
+		t.Errorf("pending = %v, want %v (no join, no forward reference)", got, want)
 	}
 }

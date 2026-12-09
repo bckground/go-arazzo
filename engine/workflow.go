@@ -34,6 +34,7 @@ type step struct {
 	doc         int       // position in the document
 	deps        []stepDep // dependsOn, in list order
 	refs        []int     // steps whose outputs its own definition reads, in document order
+	joins       []int     // steps whose outputs it reads, inherited parameters and actions included, in document order
 	workflow    string    // workflow steps: the target workflow
 	inputs      []param   // workflow steps: input name and value
 	onSuccess   []action

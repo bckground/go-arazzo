@@ -110,6 +110,7 @@ func (c *compiler) step(workflowID string, s *arazzo.Step, inherited []rawParam,
 	st.refs = ownRefs(st, own, slices.Concat(success, failure), index)
 	st.onSuccess = merge(success, shared.success)
 	st.onFailure = merge(failure, shared.failure)
+	st.joins = joinRefs(st, index)
 	return st
 }
 
