@@ -366,3 +366,46 @@ func TestInvalidUTF8NeverEntersState(t *testing.T) {
 		})
 	}
 }
+
+// TestFingerprintCoversAsyncAPIChannels: the Arazzo document is unchanged; the
+// operation's channel in the AsyncAPI document differs.
+func TestFingerprintCoversAsyncAPIChannels(t *testing.T) {
+	doc := func(channel string) engine.Document {
+		dir := t.TempDir()
+		files := map[string]string{
+			"main.arazzo.yaml": `arazzo: 1.1.0
+info: {title: t, version: "1"}
+sourceDescriptions:
+  - {name: api, url: ./api.asyncapi.yaml, type: asyncapi}
+workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, operationId: notify, action: send}
+`,
+			"api.asyncapi.yaml": `asyncapi: 3.0.0
+info: {title: API, version: "1"}
+channels:
+  first: {address: first}
+  second: {address: second}
+operations:
+  notify:
+    action: send
+    channel: {$ref: '#/channels/` + channel + `'}
+`,
+		}
+		for name, src := range files {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return parseDoc(t, filepath.Join(dir, "main.arazzo.yaml"), strings.NewReader(files["main.arazzo.yaml"]))
+	}
+	first, second := compile(t, doc("first"), "w"), compile(t, doc("second"), "w")
+	m := start(t, first, nil)
+	if c := m.Pending()[0].(engine.Call); c.Operation.Channel != "first" || c.Kind != engine.KindSend {
+		t.Fatalf("call = %+v, want a send on channel first", c)
+	}
+	if _, err := second.Restore(snapshot(t, m)); !errors.Is(err, engine.ErrSnapshotMismatch) {
+		t.Errorf("Restore = %v, want ErrSnapshotMismatch", err)
+	}
+}

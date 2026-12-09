@@ -30,22 +30,24 @@ type flow struct {
 
 // step is one compiled step: an operation step, or a workflow step when workflow is set.
 type step struct {
-	id        string
-	doc       int       // position in the document
-	deps      []stepDep // dependsOn, in list order
-	refs      []int     // steps whose outputs its own definition reads, in document order
-	workflow  string  // workflow steps: the target workflow
-	inputs    []param // workflow steps: input name and value
-	onSuccess []action
-	onFailure []action
-	source    string
-	op        Operation
-	params    []param
-	body      *body
-	timeout   time.Duration
-	security  []SecurityRequirement
-	criteria  []criterion
-	outputs   []output
+	id          string
+	doc         int       // position in the document
+	deps        []stepDep // dependsOn, in list order
+	refs        []int     // steps whose outputs its own definition reads, in document order
+	workflow    string    // workflow steps: the target workflow
+	inputs      []param   // workflow steps: input name and value
+	onSuccess   []action
+	onFailure   []action
+	source      string
+	kind        CallKind // operation steps
+	op          Operation
+	params      []param
+	body        *body
+	timeout     time.Duration
+	correlation expr.Value // receive steps; nil: none
+	security    []SecurityRequirement
+	criteria    []criterion
+	outputs     []output
 }
 
 // stepDep is a dependsOn entry: a step of this workflow, or of workflow when set.

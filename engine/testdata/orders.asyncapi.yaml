@@ -2,14 +2,47 @@ asyncapi: 3.0.0
 info:
   title: Orders
   version: "1"
+defaultContentType: application/json
 channels:
   orders:
     address: orders
     messages:
       order:
+        headers:
+          type: object
+          properties:
+            requestId: {type: string}
         payload: {type: object}
+  confirmations:
+    address: orders.confirmed
+    messages:
+      confirmation:
+        correlationId:
+          location: $message.header#/requestId
+        payload: {type: object}
+  shipments:
+    address: orders.shipped
+    messages:
+      shipment:
+        contentType: application/vnd.shipment+json
+        payload: {type: object}
+components:
+  channels:
+    audit:
+      address: audit
+      messages:
+        entry:
+          payload: {type: object}
 operations:
   placeOrder:
     action: send
     channel:
       $ref: '#/channels/orders'
+  confirmOrder:
+    action: receive
+    channel:
+      $ref: '#/channels/confirmations'
+  shipOrder:
+    action: receive
+    channel:
+      $ref: '#/channels/shipments'

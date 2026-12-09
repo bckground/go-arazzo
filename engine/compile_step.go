@@ -78,8 +78,15 @@ func (c *compiler) step(workflowID string, s *arazzo.Step, inherited []rawParam,
 	} else {
 		t, ok := c.target(l, s)
 		if ok {
-			st.source, st.op, st.security = t.source, t.op, t.security
-			c.use(t.source, t.security)
+			st.source, st.kind, st.op, st.security = t.source, t.kind, t.op, t.security
+			c.use(t.source, t.kind, t.security)
+		}
+		if s.CorrelationID != nil {
+			v, err := c.value(s.CorrelationID)
+			if err != nil {
+				c.fail(l, "correlationId", err)
+			}
+			st.correlation = v
 		}
 		if s.Timeout != nil {
 			st.timeout = time.Duration(*s.Timeout) * time.Millisecond

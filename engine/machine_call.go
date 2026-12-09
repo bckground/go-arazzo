@@ -9,17 +9,25 @@ import (
 )
 
 // call builds the Call for an attempt of step s. Parameters that evaluate to
-// null are omitted. A failing payload replacement fails the step instead.
+// null are omitted. A failing payload replacement fails the step instead. A
+// Receive sends nothing: it has a correlation ID, no parameters or body.
 func (m *Machine) call(sc *expr.Scope, fl *flow, s *step, attempt int) (Call, *stepFailure) {
 	c := Call{
 		Workflow:  fl.id,
 		Step:      s.id,
 		Attempt:   attempt,
 		Source:    s.source,
-		Kind:      KindHTTP,
+		Kind:      s.kind,
 		Operation: s.op,
 		Timeout:   s.timeout,
 		Security:  cloneSecurity(s.security),
+	}
+	if s.kind == KindReceive {
+		if s.correlation != nil {
+			c.CorrelationID = s.correlation.Eval(sc)
+		}
+		c.Seq = m.seq()
+		return c, nil
 	}
 	for _, p := range s.params {
 		if v := p.value.Eval(sc); v != nil {

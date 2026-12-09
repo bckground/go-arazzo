@@ -92,7 +92,7 @@ func fingerprint(ctx context.Context, a *arazzo.Arazzo, workflowID string, cfg C
 			if s.workflow != "" {
 				continue
 			}
-			t := target{Workflow: id, Step: s.id, Source: s.source, Kind: KindHTTP, Operation: s.op,
+			t := target{Workflow: id, Step: s.id, Source: s.source, Kind: s.kind, Operation: s.op,
 				Timeout: s.timeout, Security: s.security}
 			if s.body != nil {
 				t.ContentType = s.body.contentType

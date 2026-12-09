@@ -76,20 +76,6 @@ func TestCompileErrors(t *testing.T) {
 			finding:  engine.Finding{Workflow: "other"},
 		},
 		{
-			name: "asyncapi step",
-			src: `arazzo: 1.1.0
-info: {title: t, version: "1"}
-sourceDescriptions:
-  - {name: orders, url: ./orders.asyncapi.yaml, type: asyncapi}
-workflows:
-  - workflowId: w
-    steps:
-      - {stepId: a, operationId: placeOrder, action: send}
-`,
-			want: "AsyncAPI", unsupported: true,
-			finding: engine.Finding{Workflow: "w", Step: "a", Field: "action"},
-		},
-		{
 			name: "step order cycle",
 			src: head11 + `workflows:
   - workflowId: w

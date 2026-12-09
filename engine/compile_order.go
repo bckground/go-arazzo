@@ -50,6 +50,9 @@ func ownRefs(st *step, own []rawParam, acts []action, index map[string]int) []in
 			readers = append(readers, p.value)
 		}
 	}
+	if st.correlation != nil {
+		readers = append(readers, st.correlation)
+	}
 	if st.body != nil && st.body.payload != nil {
 		readers = append(readers, st.body.payload)
 	}

@@ -29,7 +29,7 @@ func Compile(ctx context.Context, doc Document, workflowID string, cfg Config) (
 		return nil, &CompileError{Findings: []Finding{{Workflow: workflowID, Message: "workflow not found"}}}
 	}
 	c := &compiler{
-		doc: doc, ver: version(doc.Arazzo.Arazzo), used: map[string]map[string]SecurityScheme{},
+		doc: doc, ver: version(doc.Arazzo.Arazzo), used: map[string]map[string]SecurityScheme{}, types: map[string]SourceType{},
 		flows: map[string]*flow{}, queue: []string{workflowID},
 	}
 	for i := 0; i < len(c.queue); i++ {
@@ -81,6 +81,7 @@ type compiler struct {
 	ver      expr.Version
 	findings []Finding
 	used     map[string]map[string]SecurityScheme // source -> scheme key -> scheme
+	types    map[string]SourceType                // source -> type
 	flows    map[string]*flow
 	queue    []string // reachable workflow IDs, in discovery order
 }
@@ -145,8 +146,12 @@ func (c *compiler) cycles() {
 	}
 }
 
-// use records that a call reaches source with the given security alternatives.
-func (c *compiler) use(source string, security []SecurityRequirement) {
+// use records that a call of kind reaches source with the given security alternatives.
+func (c *compiler) use(source string, kind CallKind, security []SecurityRequirement) {
+	c.types[source] = SourceAsyncAPI
+	if kind == KindHTTP {
+		c.types[source] = SourceOpenAPI
+	}
 	schemes := c.used[source]
 	if schemes == nil {
 		schemes = map[string]SecurityScheme{}
@@ -170,7 +175,7 @@ func (c *compiler) use(source string, security []SecurityRequirement) {
 func (c *compiler) requirements() []Requirement {
 	var reqs []Requirement
 	for _, src := range slices.Sorted(maps.Keys(c.used)) {
-		r := Requirement{Source: src, Type: SourceOpenAPI}
+		r := Requirement{Source: src, Type: c.types[src]}
 		for _, key := range slices.Sorted(maps.Keys(c.used[src])) {
 			r.Security = append(r.Security, c.used[src][key])
 		}

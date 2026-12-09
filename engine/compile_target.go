@@ -14,30 +14,29 @@ import (
 
 var operationPathRe = regexp.MustCompile(`^\{?\$sourceDescriptions\.([^.{}]+)\.url\}?#(.*)$`)
 
-// target is a resolved OpenAPI operation.
+// target is a resolved OpenAPI operation, or AsyncAPI operation or channel.
 type target struct {
 	source    string
+	kind      CallKind
 	op        Operation
 	security  []SecurityRequirement
-	mediaType []string // declared request media types, in document order
+	mediaType []string // declared request or message media types, in document order
 }
 
-// target resolves the step's operationId or operationPath. ok is false after a finding.
+// target resolves the step's operationId, operationPath or channelPath. ok is false after a finding.
 func (c *compiler) target(l loc, s *arazzo.Step) (target, bool) {
 	switch {
 	case s.ChannelPath != nil:
-		c.fail(l, "channelPath", unsupported("AsyncAPI steps"))
-	case s.Action != nil:
-		c.fail(l, "action", unsupported("AsyncAPI steps"))
+		return c.byChannel(l, s.ChannelPath.String(), s.Action)
 	case s.OperationPath != nil:
 		return c.byPath(l, s.OperationPath.String())
 	case s.OperationID != nil:
-		return c.byID(l, *s.OperationID)
+		return c.byID(l, *s.OperationID, s.Action)
 	}
 	return target{}, false
 }
 
-func (c *compiler) byID(l loc, ref expression.Expression) (target, bool) {
+func (c *compiler) byID(l loc, ref expression.Expression, action *arazzo.StepAction) (target, bool) {
 	const field = "operationId"
 	var source, id string
 	if ref.IsExpression(expression.WithArazzo11Grammar()) {
@@ -52,6 +51,9 @@ func (c *compiler) byID(l loc, ref expression.Expression) (target, bool) {
 			}
 		}
 		id = ref.String()
+	}
+	if sd := c.doc.Sources.Get(source); sd != nil && sd.AsyncAPI != nil {
+		return c.asyncByID(l, field, source, sd.AsyncAPI, id, action)
 	}
 	doc, ok := c.openapi(l, field, source)
 	if !ok {
@@ -113,14 +115,26 @@ func (c *compiler) byPath(l loc, ref string) (target, bool) {
 	return target{}, false
 }
 
+// loaded returns the loaded document of a source description. The library
+// does not load AsyncAPI documents other than 3.x.
+func (c *compiler) loaded(l loc, field, source string) *arazzo.SourceDocument {
+	sd := c.doc.Sources.Get(source)
+	if sd != nil {
+		return sd
+	}
+	if d := c.doc.Arazzo.SourceDescriptions.Find(source); d != nil && d.Type == arazzo.SourceDescriptionTypeAsyncAPI {
+		c.fail(l, field, unsupported(fmt.Sprintf("source description %q is not loaded; AsyncAPI documents other than 3.x", source)))
+	} else {
+		c.fail(l, field, fmt.Errorf("source description %q is not loaded", source))
+	}
+	return nil
+}
+
 // openapi returns the loaded OpenAPI document of a source description.
 func (c *compiler) openapi(l loc, field, source string) (*openapi.OpenAPI, bool) {
-	sd := c.doc.Sources.Get(source)
+	sd := c.loaded(l, field, source)
 	switch {
 	case sd == nil:
-		c.fail(l, field, fmt.Errorf("source description %q is not loaded", source))
-	case sd.AsyncAPI != nil:
-		c.fail(l, field, unsupported("AsyncAPI steps"))
 	case sd.OpenAPI == nil:
 		c.fail(l, field, unsupported(fmt.Sprintf("references to %s source description %q", sd.Type, source)))
 	default:
@@ -130,7 +144,7 @@ func (c *compiler) openapi(l loc, field, source string) (*openapi.OpenAPI, bool)
 }
 
 func (c *compiler) resolved(l loc, field, source string, doc *openapi.OpenAPI, path, method string, op *openapi.Operation) (target, bool) {
-	t := target{source: source, op: Operation{ID: op.GetOperationID(), Method: method, Path: path}}
+	t := target{source: source, kind: KindHTTP, op: Operation{ID: op.GetOperationID(), Method: method, Path: path}}
 	for mt := range op.GetRequestBody().GetObject().GetContent().Keys() {
 		t.mediaType = append(t.mediaType, mt)
 	}

@@ -197,13 +197,21 @@ func (m *Machine) complete(call Call, r Result) {
 		m.settle(stepResult{fail: &stepFailure{FailureCall, r.Err}, sc: sc})
 		return
 	}
-	status := r.Status
-	sc.StatusCode = &status
-	sc.URL = r.URL
-	sc.Method = call.Operation.Method
 	sc.Request = request(call)
-	sc.Response = &expr.Message{Header: r.Headers, Body: expr.DecodeBody(r.ContentType, r.Body)}
-	m.settle(stepResult{sc: sc, headers: r.Headers})
+	switch call.Kind {
+	case KindHTTP:
+		status := r.Status
+		sc.StatusCode = &status
+		sc.URL = r.URL
+		sc.Method = call.Operation.Method
+		sc.Response = &expr.Message{Header: r.Headers, Body: expr.DecodeBody(r.ContentType, r.Body)}
+		m.settle(stepResult{sc: sc, headers: r.Headers})
+	case KindReceive:
+		sc.Message = &expr.Message{Header: r.Headers, Body: expr.DecodeBody(r.ContentType, r.Body)}
+		m.settle(stepResult{sc: sc})
+	default:
+		m.settle(stepResult{sc: sc})
+	}
 }
 
 // validResult replaces invalid UTF-8 in the strings of r that can reach
