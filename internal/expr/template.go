@@ -113,10 +113,17 @@ func parseValue(v any, ver Version) (Value, error) {
 	return literal{v}, nil
 }
 
-// selectorShape reports whether m has exactly the string fields of a Selector Object.
+// selectorShape reports whether m has exactly the fields of a Selector Object:
+// strings, except type, which may be an Expression Type Object.
 func selectorShape(m map[string]any) (SelectorSpec, bool) {
 	var spec SelectorSpec
 	for k, v := range m {
+		if t, ok := v.(map[string]any); ok && k == "type" {
+			if spec.Type, spec.TypeVersion, ok = expressionType(t); !ok {
+				return spec, false
+			}
+			continue
+		}
 		s, ok := v.(string)
 		if !ok {
 			return spec, false
@@ -138,6 +145,13 @@ func selectorShape(m map[string]any) (SelectorSpec, bool) {
 	_, hasSel := m["selector"]
 	_, hasType := m["type"]
 	return spec, hasCtx && hasSel && hasType
+}
+
+// expressionType reads an Expression Type Object: string type and version, nothing else.
+func expressionType(m map[string]any) (typ, version string, ok bool) {
+	typ, okType := m["type"].(string)
+	version, okVersion := m["version"].(string)
+	return typ, version, okType && okVersion && len(m) == 2
 }
 
 func parseString(s string, ver Version) (Value, error) {
