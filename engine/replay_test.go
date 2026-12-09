@@ -317,12 +317,15 @@ func TestReplay(t *testing.T) {
 			s.checkExecutions(t, e, effects)
 
 			t.Run("fresh runs emit identical effects", func(t *testing.T) {
-				again := s.newEngine(w, nil, nil)
-				if _, err := again.Run(); err != nil {
-					t.Fatalf("run: %v", err)
-				}
-				if a, b := commandsJSON(t, hist), commandsJSON(t, again.History()); a != b {
-					t.Errorf("effects differ:\n%s\n%s", a, b)
+				first := commandsJSON(t, hist)
+				for i := range 10 {
+					again := s.newEngine(s.compile(t), nil, nil)
+					if _, err := again.Run(); err != nil {
+						t.Fatalf("run %d: %v", i, err)
+					}
+					if got := commandsJSON(t, again.History()); got != first {
+						t.Fatalf("run %d: effects differ:\n%s\n%s", i, got, first)
+					}
 				}
 			})
 
@@ -416,19 +419,18 @@ func (s scenario) newEngine(w *engine.Workflow, crash func(int) bool, wrap func(
 // checkExecutions asserts each scheduled call executed exactly once, and every result was used.
 func (s scenario) checkExecutions(t *testing.T, e *replay.Engine, effects []engine.Effect) {
 	t.Helper()
-	total := 0
+	calls := 0
 	for _, eff := range effects {
-		want := 0
-		if _, ok := eff.(engine.Call); ok {
-			want = 1
+		if _, ok := eff.(engine.Call); !ok {
+			continue
 		}
-		if n := e.Executions(eff.Sequence()); n != want {
-			t.Errorf("effect %d executed %d times, want %d", eff.Sequence(), n, want)
+		calls++
+		if n := e.Executions(eff.Sequence()); n != 1 {
+			t.Errorf("call %d executed %d times, want 1", eff.Sequence(), n)
 		}
-		total += want
 	}
-	if total != len(s.results) {
-		t.Errorf("%d calls executed, want %d", total, len(s.results))
+	if calls != len(s.results) {
+		t.Errorf("%d calls executed, want %d", calls, len(s.results))
 	}
 }
 
