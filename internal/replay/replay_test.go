@@ -13,8 +13,8 @@ import (
 
 var errStale = errors.New("stale effect")
 
-// fake is a scripted machine. step(seq, delivered) returns the effects pending
-// after each answer; start is the initial set. done reports completion.
+// fake is a scripted machine: pending is the current effect set; onAns
+// updates it after each answer.
 type fake struct {
 	pending []engine.Effect
 	order   []int
@@ -135,9 +135,20 @@ func TestLinear(t *testing.T) {
 }
 
 func TestCrashEveryEvent(t *testing.T) {
-	starts := map[string]func() (Machine, error){"linear": linear(4), "parallel": parallel, "cancelling": cancelling}
-	for name, start := range starts {
-		base := New(Options{Start: start, Execute: execOK})
+	highest := func(s []int) int { return s[len(s)-1] }
+	cases := []struct {
+		name  string
+		start func() (Machine, error)
+		next  func([]int) int
+	}{
+		{"linear", linear(4), nil},
+		{"parallel", parallel, nil},
+		{"parallel-highest", parallel, highest},
+		{"cancelling", cancelling, nil},
+	}
+	for _, c := range cases {
+		name, start := c.name, c.start
+		base := New(Options{Start: start, Execute: execOK, Next: c.next})
 		want, err := base.Run()
 		if err != nil {
 			t.Fatal(name, err)
@@ -145,9 +156,9 @@ func TestCrashEveryEvent(t *testing.T) {
 		total := len(base.History())
 		for n := -1; n < total; n++ {
 			for _, always := range []bool{false, true} {
-				t.Run(fmt.Sprint(name, n, always), func(t *testing.T) {
+				t.Run(fmt.Sprintf("%s/%d/%t", name, n, always), func(t *testing.T) {
 					crashes := 0
-					e := New(Options{Start: start, Execute: execOK, Crash: func(i int) bool {
+					e := New(Options{Start: start, Execute: execOK, Next: c.next, Crash: func(i int) bool {
 						if always || i == n {
 							crashes++
 							return true
@@ -165,7 +176,7 @@ func TestCrashEveryEvent(t *testing.T) {
 						t.Fatalf("history %v", kinds(e.History()))
 					}
 					for _, ev := range e.History() {
-						if ev.Kind == "completed" && e.Executions(ev.Seq) != 1 {
+						if ev.Kind == Completed && e.Executions(ev.Seq) != 1 {
 							t.Fatalf("seq %d executed %d times", ev.Seq, e.Executions(ev.Seq))
 						}
 					}
@@ -234,7 +245,7 @@ func TestCancellationRecorded(t *testing.T) {
 	}
 }
 
-func TestDeliverErrorSurfaced(t *testing.T) {
+func TestRunPropagatesDeliverError(t *testing.T) {
 	start := func() (Machine, error) {
 		m, _ := parallel()
 		f := m.(*fake)
@@ -276,5 +287,92 @@ func TestVirtualSleep(t *testing.T) {
 	}
 	if e.History()[1].Result != nil {
 		t.Fatal("sleep completion carries result")
+	}
+}
+
+func TestDeliverToCancelledEffect(t *testing.T) {
+	var m Machine
+	start := func() (Machine, error) {
+		var err error
+		m, err = cancelling()
+		return m, err
+	}
+	e := New(Options{Start: start, Execute: execOK})
+	if _, err := e.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Deliver(2, engine.Result{}); !errors.Is(err, errStale) {
+		t.Fatalf("err %v", err)
+	}
+	if e.Executions(2) != 0 {
+		t.Fatalf("executions %d", e.Executions(2))
+	}
+}
+
+// mutating scribbles on every delivered result in place.
+type mutating struct{ *fake }
+
+func (m *mutating) Deliver(seq int, r engine.Result) error {
+	for k := range r.Headers {
+		r.Headers[k][0] = "mutated"
+		r.Headers["extra"] = []string{"x"}
+	}
+	for i := range r.Body {
+		r.Body[i] = 'X'
+	}
+	return m.fake.Deliver(seq, r)
+}
+
+func TestMachineCannotCorruptHistory(t *testing.T) {
+	start := func() (Machine, error) {
+		m, _ := linear(3)()
+		return &mutating{m.(*fake)}, nil
+	}
+	exec := func(engine.Call) engine.Result {
+		return engine.Result{Status: 200, Headers: map[string][]string{"A": {"a"}}, Body: []byte("body")}
+	}
+	e := New(Options{Start: start, Execute: exec, Crash: func(n int) bool { return n%2 == 1 }})
+	if _, err := e.Run(); err != nil {
+		t.Fatal(err)
+	}
+	want := engine.Result{Status: 200, Headers: map[string][]string{"A": {"a"}}, Body: []byte("body")}
+	for _, ev := range e.History() {
+		if ev.Kind == Completed && !reflect.DeepEqual(*ev.Result, want) {
+			t.Fatalf("history corrupted: %+v", *ev.Result)
+		}
+	}
+	// Returned history is a copy too.
+	e.History()[1].Result.Body[0] = 'Z'
+	if string(e.History()[1].Result.Body) != "body" {
+		t.Fatal("History shares memory")
+	}
+}
+
+func TestNonDeterminismBranches(t *testing.T) {
+	sched := func(seq int) Event {
+		b, _ := json.Marshal(call(seq))
+		return Event{Kind: Scheduled, Seq: seq, Command: b}
+	}
+	done := func(seq int) Event {
+		return Event{Kind: Completed, Seq: seq, res: json.RawMessage(`{}`)}
+	}
+	tests := []struct {
+		name  string
+		start func() (Machine, error)
+		hist  []Event
+	}{
+		{"leftover events at outcome", linear(1), []Event{sched(1), done(1), sched(2)}},
+		{"completion with nothing in flight", linear(2), []Event{sched(1), done(7)}},
+		{"mismatched cancelled", cancelling, []Event{sched(1), sched(2), done(1), {Kind: Cancelled, Seq: 9}}},
+		{"history not completed", linear(1), []Event{sched(1), {Kind: Cancelled, Seq: 1}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := New(Options{Start: tt.start, Execute: execOK})
+			e.hist = tt.hist
+			if _, err := e.Run(); !errors.Is(err, ErrNonDeterminism) {
+				t.Fatalf("err %v", err)
+			}
+		})
 	}
 }

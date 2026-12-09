@@ -35,7 +35,8 @@ type Event struct {
 	Kind    EventKind
 	Seq     int
 	Command json.RawMessage // scheduled: the effect, as JSON
-	Result  *engine.Result  // completed Call
+	Result  *engine.Result  // completed Call; History returns an independent copy
+	res     json.RawMessage // completed Call, serialised; the stored form
 }
 
 // ErrNonDeterminism reports a replay that diverged from history.
@@ -69,7 +70,17 @@ func New(o Options) *Engine {
 }
 
 // History returns a copy of the recorded events.
-func (e *Engine) History() []Event { return slices.Clone(e.hist) }
+func (e *Engine) History() []Event {
+	h := slices.Clone(e.hist)
+	for i := range h {
+		if h[i].res != nil {
+			h[i].Result = new(engine.Result)
+			// res was marshalled by this package; decoding cannot fail.
+			_ = json.Unmarshal(h[i].res, h[i].Result)
+		}
+	}
+	return h
+}
 
 // Executions returns how many times Execute ran for seq.
 func (e *Engine) Executions(seq int) int { return e.execs[seq] }
@@ -119,7 +130,7 @@ func (e *Engine) pass() (engine.Outcome, error) {
 	}
 
 	for {
-		pending := m.Pending()
+		pending := slices.Clone(m.Pending())
 		slices.SortFunc(pending, func(a, b engine.Effect) int { return a.Sequence() - b.Sequence() })
 		isPending := map[int]bool{}
 		for _, p := range pending {
@@ -162,7 +173,7 @@ func (e *Engine) pass() (engine.Outcome, error) {
 
 		var (
 			seq int
-			res *engine.Result
+			res json.RawMessage
 		)
 		if pos < len(e.hist) {
 			h := e.hist[pos]
@@ -170,7 +181,7 @@ func (e *Engine) pass() (engine.Outcome, error) {
 				return engine.Outcome{}, fmt.Errorf("%w: event %d: history %s %d, machine has nothing to complete",
 					ErrNonDeterminism, pos, h.Kind, h.Seq)
 			}
-			seq, res = h.Seq, h.Result
+			seq, res = h.Seq, h.res
 			pos++
 		} else {
 			seqs := sortedKeys(inFlight)
@@ -180,15 +191,22 @@ func (e *Engine) pass() (engine.Outcome, error) {
 					return engine.Outcome{}, fmt.Errorf("replay: Next picked %d, not in flight %v", seq, seqs)
 				}
 			}
-			if c, ok := inFlight[seq].(engine.Call); ok {
-				r := e.o.Execute(c)
+			switch eff := inFlight[seq].(type) {
+			case engine.Call:
+				r := e.o.Execute(eff)
 				e.execs[seq]++
-				res = &r
-			} else {
-				e.slept += inFlight[seq].(engine.Sleep).Duration
+				b, err := json.Marshal(r)
+				if err != nil {
+					return engine.Outcome{}, err
+				}
+				res = b
+			case engine.Sleep:
+				e.slept += eff.Duration
+			default:
+				return engine.Outcome{}, fmt.Errorf("replay: unknown effect %T", eff)
 			}
 			// Completion is recorded atomically with execution; a crash lands after it.
-			e.hist = append(e.hist, Event{Kind: Completed, Seq: seq, Result: res})
+			e.hist = append(e.hist, Event{Kind: Completed, Seq: seq, res: res})
 			pos++
 			if e.o.Crash != nil && e.o.Crash(pos-1) {
 				return engine.Outcome{}, errCrash
@@ -198,10 +216,17 @@ func (e *Engine) pass() (engine.Outcome, error) {
 		eff := inFlight[seq]
 		delete(inFlight, seq)
 		var err error
-		if _, ok := eff.(engine.Call); ok {
-			err = m.Deliver(seq, *res)
-		} else {
+		switch eff.(type) {
+		case engine.Call:
+			// The machine gets its own copy, never memory shared with history.
+			var r engine.Result
+			if err = json.Unmarshal(res, &r); err == nil {
+				err = m.Deliver(seq, r)
+			}
+		case engine.Sleep:
 			err = m.Wake(seq)
+		default:
+			err = fmt.Errorf("replay: unknown effect %T", eff)
 		}
 		if err != nil {
 			return engine.Outcome{}, err
