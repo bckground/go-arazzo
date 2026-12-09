@@ -152,6 +152,41 @@ func TestSimpleNestedUnrepresentable(t *testing.T) {
 	}
 }
 
+func TestSimpleUnrepresentableSymmetric(t *testing.T) {
+	huge := num("1e1000001")
+	pairs := []struct {
+		name string
+		a, b any
+	}{
+		{"huge/string", huge, "abc"},
+		{"string/huge", "abc", huge},
+		{"huge/null", huge, nil},
+		{"null/huge", nil, huge},
+		{"huge/bool", huge, true},
+		{"bool/huge", true, huge},
+		{"huge/object", huge, map[string]any{"a": "x"}},
+		{"object/object", map[string]any{"a": "x"}, map[string]any{"a": huge}},
+		{"object/object swapped", map[string]any{"a": huge}, map[string]any{"a": "x"}},
+		{"array/array", []any{huge}, []any{num("1"), num("2")}},
+		{"array/array swapped", []any{num("1"), num("2")}, []any{huge}},
+		{"missing key", map[string]any{"a": huge}, map[string]any{"b": num("1")}},
+		{"missing key swapped", map[string]any{"b": num("1")}, map[string]any{"a": huge}},
+	}
+	for _, p := range pairs {
+		for _, op := range []string{"==", "!=", "<", "<=", ">", ">="} {
+			t.Run(p.name+"/"+op, func(t *testing.T) {
+				c, err := ParseCriterion(CriterionSpec{Condition: "$inputs.a " + op + " $inputs.b"}, V11)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if c.Eval(&Scope{Inputs: map[string]any{"a": p.a, "b": p.b}}) {
+					t.Error("want false")
+				}
+			})
+		}
+	}
+}
+
 func TestJSONPathTemplateStaticSyntax(t *testing.T) {
 	_, err := ParseCriterion(CriterionSpec{Context: "$response.body", Condition: "$.items[?@.id == '{$inputs.id}'", Type: "jsonpath"}, V11)
 	if err == nil {

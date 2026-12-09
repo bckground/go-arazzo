@@ -323,18 +323,17 @@ func (c comparison) eval(sc *Scope) (any, error) {
 		return nil, err
 	}
 	a, b = coerce(a, b)
+	if err := checkNumbers(a); err != nil {
+		return nil, err
+	}
+	if err := checkNumbers(b); err != nil {
+		return nil, err
+	}
 	switch c.op {
 	case "==":
-		eq, err := equal(a, b)
-		return eq, err
+		return equal(a, b), nil
 	case "!=":
-		eq, err := equal(a, b)
-		return !eq && err == nil, err
-	}
-	if x, ok := a.(json.Number); ok {
-		if y, ok := b.(json.Number); ok && (!parseable(x) || !parseable(y)) {
-			return nil, errNumberRange
-		}
+		return !equal(a, b), nil
 	}
 	var ord int
 	switch x := a.(type) {
@@ -407,62 +406,69 @@ func numCmp(a, b json.Number) int {
 	return x.Cmp(y)
 }
 
-// equal reports deep equality; an unrepresentable number anywhere is an error.
-func equal(a, b any) (bool, error) {
-	switch x := a.(type) {
-	case nil:
-		return b == nil, nil
-	case bool:
-		y, ok := b.(bool)
-		return ok && x == y, nil
+// checkNumbers walks v completely, through arrays and objects in sorted key
+// order, and fails if any number is unparseable or out of range. Every
+// comparison operator runs it on both operands, after numeric-string
+// coercion, before comparing.
+func checkNumbers(v any) error {
+	switch x := v.(type) {
 	case json.Number:
 		if !parseable(x) {
-			return false, errNumberRange
+			return errNumberRange
 		}
+	case []any:
+		for _, e := range x {
+			if err := checkNumbers(e); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for _, k := range slices.Sorted(maps.Keys(x)) {
+			if err := checkNumbers(x[k]); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// equal reports deep equality. Numbers must already have passed checkNumbers.
+func equal(a, b any) bool {
+	switch x := a.(type) {
+	case nil:
+		return b == nil
+	case bool:
+		y, ok := b.(bool)
+		return ok && x == y
+	case json.Number:
 		y, ok := b.(json.Number)
-		if !ok {
-			return false, nil
-		}
-		if !parseable(y) {
-			return false, errNumberRange
-		}
-		return numCmp(x, y) == 0, nil
+		return ok && numCmp(x, y) == 0
 	case string:
 		y, ok := b.(string)
-		return ok && strings.EqualFold(x, y), nil
+		return ok && strings.EqualFold(x, y)
 	case []any:
 		y, ok := b.([]any)
 		if !ok || len(x) != len(y) {
-			return false, nil
+			return false
 		}
-		same := true
 		for i := range x {
-			eq, err := equal(x[i], y[i])
-			if err != nil {
-				return false, err
+			if !equal(x[i], y[i]) {
+				return false
 			}
-			same = same && eq
 		}
-		return same, nil
+		return true
 	case map[string]any:
 		y, ok := b.(map[string]any)
 		if !ok || len(x) != len(y) {
-			return false, nil
+			return false
 		}
-		same := true
-		for _, k := range slices.Sorted(maps.Keys(x)) {
+		for k, xv := range x {
 			yv, ok := y[k]
-			if !ok {
-				same = false
-				continue
+			if !ok || !equal(xv, yv) {
+				return false
 			}
-			eq, err := equal(x[k], yv)
-			if err != nil {
-				return false, err
-			}
-			same = same && eq
 		}
-		return same, nil
+		return true
 	}
-	return false, nil
+	return false
 }
