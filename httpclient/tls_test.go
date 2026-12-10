@@ -128,11 +128,16 @@ func TestMutualTLSFromCertificateFunc(t *testing.T) {
 		}
 		return &a.cert, nil
 	}
-	c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.HTTPClient(srv.Client()), ClientOptions.Certificates(certs),
+	c, err := New(
+		parseDoc(t, mtlsDoc),
+		ClientOptions.BaseURL(srv.URL),
+		ClientOptions.HTTPClient(srv.Client()),
+		ClientOptions.Certificates(certs),
 		ClientOptions.Secrets(func(context.Context, string) (string, error) {
 			t.Error("secrets consulted")
 			return "", ErrSecretNotFound
-		}))
+		}),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +174,11 @@ func TestMutualTLSMalformedPEM(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := mtlsCall()
-	call.Security = append(call.Security, engine.SecurityRequirement{{Key: "bearer", Type: "http", Scheme: "bearer"}}, engine.SecurityRequirement{})
+	call.Security = append(
+		call.Security,
+		engine.SecurityRequirement{{Key: "bearer", Type: "http", Scheme: "bearer"}},
+		engine.SecurityRequirement{},
+	)
 	_, err = c.Do(context.Background(), call)
 	if err == nil {
 		t.Fatal("want error")
@@ -227,7 +236,12 @@ func TestMutualTLSRotation(t *testing.T) {
 		defer mu.Unlock()
 		return &current.cert, nil
 	}
-	c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.HTTPClient(hc), ClientOptions.Certificates(certs))
+	c, err := New(
+		parseDoc(t, mtlsDoc),
+		ClientOptions.BaseURL(srv.URL),
+		ClientOptions.HTTPClient(hc),
+		ClientOptions.Certificates(certs),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +295,12 @@ func TestMutualTLSConnectionsStayApart(t *testing.T) {
 		}
 		return nil, ErrSecretNotFound
 	}
-	c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.HTTPClient(srv.Client()), ClientOptions.Certificates(certs))
+	c, err := New(
+		parseDoc(t, mtlsDoc),
+		ClientOptions.BaseURL(srv.URL),
+		ClientOptions.HTTPClient(srv.Client()),
+		ClientOptions.Certificates(certs),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +330,12 @@ func TestMutualTLSIgnoresBaseTransportCertificates(t *testing.T) {
 	base := hc.Transport.(*http.Transport)
 	base.TLSClientConfig.Certificates = []tls.Certificate{a.cert}
 	certs := func(context.Context, string) (*tls.Certificate, error) { return &b.cert, nil }
-	c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.HTTPClient(hc), ClientOptions.Certificates(certs))
+	c, err := New(
+		parseDoc(t, mtlsDoc),
+		ClientOptions.BaseURL(srv.URL),
+		ClientOptions.HTTPClient(hc),
+		ClientOptions.Certificates(certs),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +375,11 @@ func TestMutualTLSCloneTLSNextProto(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			base := &http.Transport{TLSNextProto: tt.base}
-			c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL("https://x.test"), ClientOptions.HTTPClient(&http.Client{Transport: base}))
+			c, err := New(
+				parseDoc(t, mtlsDoc),
+				ClientOptions.BaseURL("https://x.test"),
+				ClientOptions.HTTPClient(&http.Client{Transport: base}),
+			)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -410,9 +438,18 @@ type rtFunc func(*http.Request) (*http.Response, error)
 func (f rtFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestNewTransportRequirement(t *testing.T) {
-	custom := &http.Client{Transport: rtFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("x") })}
-	dialer := &http.Client{Transport: &http.Transport{DialTLSContext: func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("x") }}}
-	legacyDialer := &http.Client{Transport: &http.Transport{DialTLS: func(string, string) (net.Conn, error) { return nil, errors.New("x") }}} //nolint:staticcheck // legacy hook under test
+	custom := &http.Client{
+		Transport: rtFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("x") }),
+	}
+	dialer := &http.Client{
+		Transport: &http.Transport{
+			DialTLSContext: func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("x") },
+		},
+	}
+	//nolint:staticcheck // legacy hook under test
+	legacyDialer := &http.Client{
+		Transport: &http.Transport{DialTLS: func(string, string) (net.Conn, error) { return nil, errors.New("x") }},
+	}
 	tests := []struct {
 		name    string
 		doc     string
@@ -453,7 +490,12 @@ func TestMutualTLSRedirectToPlainHTTP(t *testing.T) {
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	certs := func(context.Context, string) (*tls.Certificate, error) { return &a.cert, nil }
-	c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.HTTPClient(srv.Client()), ClientOptions.Certificates(certs))
+	c, err := New(
+		parseDoc(t, mtlsDoc),
+		ClientOptions.BaseURL(srv.URL),
+		ClientOptions.HTTPClient(srv.Client()),
+		ClientOptions.Certificates(certs),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -462,6 +504,10 @@ func TestMutualTLSRedirectToPlainHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	if res.Status != http.StatusFound || plainRec.count() != 0 {
-		t.Fatalf("status = %d, plain server saw %d requests; want the redirect unfollowed", res.Status, plainRec.count())
+		t.Fatalf(
+			"status = %d, plain server saw %d requests; want the redirect unfollowed",
+			res.Status,
+			plainRec.count(),
+		)
 	}
 }

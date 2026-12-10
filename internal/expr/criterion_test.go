@@ -188,11 +188,17 @@ func TestSimpleUnrepresentableSymmetric(t *testing.T) {
 }
 
 func TestJSONPathTemplateStaticSyntax(t *testing.T) {
-	_, err := ParseCriterion(CriterionSpec{Context: "$response.body", Condition: "$.items[?@.id == '{$inputs.id}'", Type: "jsonpath"}, V11)
+	_, err := ParseCriterion(
+		CriterionSpec{Context: "$response.body", Condition: "$.items[?@.id == '{$inputs.id}'", Type: "jsonpath"},
+		V11,
+	)
 	if err == nil {
 		t.Error("want parse error")
 	}
-	if _, err := ParseCriterion(CriterionSpec{Context: "$response.body", Condition: "$.items[?@.id == {$inputs.id}]", Type: "jsonpath"}, V11); err != nil {
+	if _, err := ParseCriterion(
+		CriterionSpec{Context: "$response.body", Condition: "$.items[?@.id == {$inputs.id}]", Type: "jsonpath"},
+		V11,
+	); err != nil {
 		t.Errorf("placeholder outside literal: %v", err)
 	}
 }
@@ -226,7 +232,9 @@ func TestCriterionContext(t *testing.T) {
 }
 
 func TestJSONPathSubstitutionEscapes(t *testing.T) {
-	body := map[string]any{"items": []any{map[string]any{"id": "7"}, map[string]any{"id": "O'Brien"}, map[string]any{"id": `a\b`}}}
+	body := map[string]any{
+		"items": []any{map[string]any{"id": "7"}, map[string]any{"id": "O'Brien"}, map[string]any{"id": `a\b`}},
+	}
 	tests := []struct {
 		name, cond, val string
 		want            bool
@@ -241,7 +249,10 @@ func TestJSONPathSubstitutionEscapes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c, err := ParseCriterion(CriterionSpec{Context: "$response.body", Condition: tt.cond, Type: "jsonpath"}, V11)
+			c, err := ParseCriterion(
+				CriterionSpec{Context: "$response.body", Condition: tt.cond, Type: "jsonpath"},
+				V11,
+			)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -330,11 +341,17 @@ func TestJSONPathCriterionNilContext(t *testing.T) {
 }
 
 func TestCriterionStepRefs(t *testing.T) {
-	c, _ := ParseCriterion(CriterionSpec{Condition: "$steps.b.outputs.x == 1 && $steps.a.outputs.y == $steps.b.outputs.z"}, V10)
+	c, _ := ParseCriterion(
+		CriterionSpec{Condition: "$steps.b.outputs.x == 1 && $steps.a.outputs.y == $steps.b.outputs.z"},
+		V10,
+	)
 	assertEqual(t, c.StepRefs(), []string{"a", "b"})
 	c, _ = ParseCriterion(CriterionSpec{Context: "$steps.s.outputs.o", Condition: "x", Type: "regex"}, V10)
 	assertEqual(t, c.StepRefs(), []string{"s"})
-	c, _ = ParseCriterion(CriterionSpec{Context: "$response.body", Condition: "$[?@.a == '{$steps.q.outputs.o}']", Type: "jsonpath"}, V10)
+	c, _ = ParseCriterion(
+		CriterionSpec{Context: "$response.body", Condition: "$[?@.a == '{$steps.q.outputs.o}']", Type: "jsonpath"},
+		V10,
+	)
 	assertEqual(t, c.StepRefs(), []string{"q"})
 	c, _ = ParseCriterion(CriterionSpec{Condition: "true"}, V10)
 	assertEqual(t, c.StepRefs(), []string(nil))
@@ -352,9 +369,15 @@ func TestCriterionParseErrors(t *testing.T) {
 		{"jsonpath no context", CriterionSpec{Condition: "$", Type: "jsonpath"}, false},
 		{"jsonpath bad syntax", CriterionSpec{Context: "$statusCode", Condition: "$[?", Type: "jsonpath"}, false},
 		{"unknown type", CriterionSpec{Context: "$statusCode", Condition: "a", Type: "nope"}, false},
-		{"xpath", CriterionSpec{Context: "$response.body", Condition: "/a", Type: "xpath", TypeVersion: "xpath-30"}, true},
-		{"jsonpath draft", CriterionSpec{Context: "$response.body", Condition: "$", Type: "jsonpath",
-			TypeVersion: "draft-goessner-dispatch-jsonpath-00"}, true},
+		{
+			"xpath",
+			CriterionSpec{Context: "$response.body", Condition: "/a", Type: "xpath", TypeVersion: "xpath-30"},
+			true,
+		},
+		{"jsonpath draft", CriterionSpec{
+			Context: "$response.body", Condition: "$", Type: "jsonpath",
+			TypeVersion: "draft-goessner-dispatch-jsonpath-00",
+		}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

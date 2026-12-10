@@ -219,7 +219,10 @@ func (c *compiler) imported(l loc, field, name string) *unit {
 	if u, ok := c.units[path]; ok {
 		return u
 	}
-	if sd := c.doc.Arazzo.SourceDescriptions.Find(name); sd != nil && sd.Type != "" && sd.Type != arazzo.SourceDescriptionTypeArazzo {
+	if sd := c.doc.Arazzo.SourceDescriptions.Find(
+		name,
+	); sd != nil && sd.Type != "" &&
+		sd.Type != arazzo.SourceDescriptionTypeArazzo {
 		c.fail(l, field, fmt.Errorf("source description %q is not an arazzo source description", path))
 		return nil
 	}

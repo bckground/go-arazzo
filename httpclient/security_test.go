@@ -28,53 +28,85 @@ func TestSecuritySchemes(t *testing.T) {
 		secret string
 		check  func(t *testing.T, got func(string) string, rawQuery string)
 	}{
-		{"apiKey header", engine.SecurityScheme{Key: "k", Type: "apiKey", In: "header", Name: "X-Key"}, "s3",
+		{
+			"apiKey header",
+			engine.SecurityScheme{Key: "k", Type: "apiKey", In: "header", Name: "X-Key"},
+			"s3",
 			func(t *testing.T, h func(string) string, _ string) {
 				if h("X-Key") != "s3" {
 					t.Fatalf("X-Key = %q", h("X-Key"))
 				}
-			}},
-		{"apiKey query", engine.SecurityScheme{Key: "k", Type: "apiKey", In: "query", Name: "key"}, "a b",
+			},
+		},
+		{
+			"apiKey query",
+			engine.SecurityScheme{Key: "k", Type: "apiKey", In: "query", Name: "key"},
+			"a b",
 			func(t *testing.T, _ func(string) string, q string) {
 				if q != "key=a%20b" {
 					t.Fatalf("query = %q", q)
 				}
-			}},
-		{"apiKey cookie", engine.SecurityScheme{Key: "k", Type: "apiKey", In: "cookie", Name: "sid"}, "abc",
+			},
+		},
+		{
+			"apiKey cookie",
+			engine.SecurityScheme{Key: "k", Type: "apiKey", In: "cookie", Name: "sid"},
+			"abc",
 			func(t *testing.T, h func(string) string, _ string) {
 				if h("Cookie") != "sid=abc" {
 					t.Fatalf("Cookie = %q", h("Cookie"))
 				}
-			}},
-		{"basic", engine.SecurityScheme{Key: "k", Type: "http", Scheme: "basic"}, "user:pa:ss",
+			},
+		},
+		{
+			"basic",
+			engine.SecurityScheme{Key: "k", Type: "http", Scheme: "basic"},
+			"user:pa:ss",
 			func(t *testing.T, h func(string) string, _ string) {
 				if h("Authorization") != "Basic dXNlcjpwYTpzcw==" {
 					t.Fatalf("Authorization = %q", h("Authorization"))
 				}
-			}},
-		{"bearer", engine.SecurityScheme{Key: "k", Type: "http", Scheme: "Bearer"}, "tok",
+			},
+		},
+		{
+			"bearer",
+			engine.SecurityScheme{Key: "k", Type: "http", Scheme: "Bearer"},
+			"tok",
 			func(t *testing.T, h func(string) string, _ string) {
 				if h("Authorization") != "Bearer tok" {
 					t.Fatalf("Authorization = %q", h("Authorization"))
 				}
-			}},
-		{"oauth2", engine.SecurityScheme{Key: "k", Type: "oauth2"}, "tok",
+			},
+		},
+		{
+			"oauth2",
+			engine.SecurityScheme{Key: "k", Type: "oauth2"},
+			"tok",
 			func(t *testing.T, h func(string) string, _ string) {
 				if h("Authorization") != "Bearer tok" {
 					t.Fatalf("Authorization = %q", h("Authorization"))
 				}
-			}},
-		{"openIdConnect", engine.SecurityScheme{Key: "k", Type: "openIdConnect"}, "tok",
+			},
+		},
+		{
+			"openIdConnect",
+			engine.SecurityScheme{Key: "k", Type: "openIdConnect"},
+			"tok",
 			func(t *testing.T, h func(string) string, _ string) {
 				if h("Authorization") != "Bearer tok" {
 					t.Fatalf("Authorization = %q", h("Authorization"))
 				}
-			}},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv, rec := newServer(t)
-			c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.Secrets(secrets(map[string]string{"k": tt.secret})))
+			c, err := New(
+				parseDoc(t, emptyDoc),
+				ClientOptions.BaseURL(srv.URL),
+				ClientOptions.Secrets(secrets(map[string]string{"k": tt.secret})),
+			)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -115,26 +147,59 @@ func TestSecurityAlternatives(t *testing.T) {
 		wantErr   []string
 	}{
 		{"no security", secrets(nil), nil, "", "", nil, nil},
-		{"first satisfiable wins", secrets(map[string]string{"basic": "u:p", "bearer": "t"}),
-			[]engine.SecurityRequirement{{basic}, {bearer}}, "Basic dTpw", "", nil, nil},
-		{"missing moves on", secrets(map[string]string{"bearer": "t"}),
-			[]engine.SecurityRequirement{{basic}, {bearer}}, "Bearer t", "", nil, nil},
-		{"all schemes of alternative applied", secrets(map[string]string{"bearer": "t", "key": "k"}),
-			[]engine.SecurityRequirement{{bearer, key}}, "Bearer t", "k", nil, nil},
-		{"partly missing alternative skipped", secrets(map[string]string{"bearer": "t"}),
-			[]engine.SecurityRequirement{{bearer, key}, {bearer}}, "Bearer t", "", nil, nil},
-		{"empty alternative is anonymous", secrets(nil),
-			[]engine.SecurityRequirement{{basic}, {}}, "", "", nil, nil},
-		{"none satisfiable names keys", secrets(nil),
-			[]engine.SecurityRequirement{{basic}, {bearer, key}}, "", "", nil, []string{"basic", "bearer", "key"}},
-		{"unsupported http scheme", secrets(map[string]string{"digest": "x", "bearer": "t"}),
-			[]engine.SecurityRequirement{{digest}, {bearer}}, "Bearer t", "", nil, nil},
-		{"only unsupported", secrets(map[string]string{"digest": "x"}),
-			[]engine.SecurityRequirement{{digest}}, "", "", nil, []string{"digest"}},
-		{"other error fails", failing,
-			[]engine.SecurityRequirement{{basic}, {bearer}}, "", "", boom, nil},
-		{"malformed basic fails", secrets(map[string]string{"basic": "nocolon", "bearer": "t"}),
-			[]engine.SecurityRequirement{{basic}, {bearer}}, "", "", nil, []string{"basic"}},
+		{
+			"first satisfiable wins", secrets(map[string]string{"basic": "u:p", "bearer": "t"}),
+			[]engine.SecurityRequirement{{basic}, {bearer}},
+			"Basic dTpw", "", nil, nil,
+		},
+		{
+			"missing moves on", secrets(map[string]string{"bearer": "t"}),
+			[]engine.SecurityRequirement{{basic}, {bearer}},
+			"Bearer t", "", nil, nil,
+		},
+		{
+			"all schemes of alternative applied", secrets(map[string]string{"bearer": "t", "key": "k"}),
+			[]engine.SecurityRequirement{{bearer, key}},
+			"Bearer t", "k", nil, nil,
+		},
+		{
+			"partly missing alternative skipped", secrets(map[string]string{"bearer": "t"}),
+			[]engine.SecurityRequirement{{bearer, key}, {bearer}},
+			"Bearer t", "", nil, nil,
+		},
+		{
+			"empty alternative is anonymous", secrets(nil),
+			[]engine.SecurityRequirement{{basic}, {}},
+			"", "", nil, nil,
+		},
+		{
+			"none satisfiable names keys", secrets(nil),
+			[]engine.SecurityRequirement{{basic}, {bearer, key}},
+			"", "", nil,
+			[]string{"basic", "bearer", "key"},
+		},
+		{
+			"unsupported http scheme", secrets(map[string]string{"digest": "x", "bearer": "t"}),
+			[]engine.SecurityRequirement{{digest}, {bearer}},
+			"Bearer t", "", nil, nil,
+		},
+		{
+			"only unsupported", secrets(map[string]string{"digest": "x"}),
+			[]engine.SecurityRequirement{{digest}},
+			"", "", nil,
+			[]string{"digest"},
+		},
+		{
+			"other error fails", failing,
+			[]engine.SecurityRequirement{{basic}, {bearer}},
+			"", "", boom, nil,
+		},
+		{
+			"malformed basic fails", secrets(map[string]string{"basic": "nocolon", "bearer": "t"}),
+			[]engine.SecurityRequirement{{basic}, {bearer}},
+			"", "", nil,
+			[]string{"basic"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -202,39 +267,55 @@ func TestStepParameterWinsOverSecurity(t *testing.T) {
 		param  engine.Parameter
 		check  func(t *testing.T, got func(string) string, rawQuery string)
 	}{
-		{"header", engine.SecurityScheme{Key: "k", Type: "apiKey", In: "header", Name: "X-Key"},
+		{
+			"header",
+			engine.SecurityScheme{Key: "k", Type: "apiKey", In: "header", Name: "X-Key"},
 			engine.Parameter{Name: "x-key", In: "header", Value: "mine"},
 			func(t *testing.T, h func(string) string, _ string) {
 				if h("X-Key") != "mine" {
 					t.Fatalf("X-Key = %q", h("X-Key"))
 				}
-			}},
-		{"authorization", engine.SecurityScheme{Key: "k", Type: "http", Scheme: "bearer"},
+			},
+		},
+		{
+			"authorization",
+			engine.SecurityScheme{Key: "k", Type: "http", Scheme: "bearer"},
 			engine.Parameter{Name: "Authorization", In: "header", Value: "Custom z"},
 			func(t *testing.T, h func(string) string, _ string) {
 				if h("Authorization") != "Custom z" {
 					t.Fatalf("Authorization = %q", h("Authorization"))
 				}
-			}},
-		{"query", engine.SecurityScheme{Key: "k", Type: "apiKey", In: "query", Name: "key"},
+			},
+		},
+		{
+			"query",
+			engine.SecurityScheme{Key: "k", Type: "apiKey", In: "query", Name: "key"},
 			engine.Parameter{Name: "key", In: "query", Value: "mine"},
 			func(t *testing.T, _ func(string) string, q string) {
 				if q != "key=mine" {
 					t.Fatalf("query = %q", q)
 				}
-			}},
-		{"cookie", engine.SecurityScheme{Key: "k", Type: "apiKey", In: "cookie", Name: "sid"},
+			},
+		},
+		{
+			"cookie",
+			engine.SecurityScheme{Key: "k", Type: "apiKey", In: "cookie", Name: "sid"},
 			engine.Parameter{Name: "sid", In: "cookie", Value: "mine"},
 			func(t *testing.T, h func(string) string, _ string) {
 				if h("Cookie") != "sid=mine" {
 					t.Fatalf("Cookie = %q", h("Cookie"))
 				}
-			}},
+			},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv, rec := newServer(t)
-			c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.Secrets(secrets(map[string]string{"k": "secret"})))
+			c, err := New(
+				parseDoc(t, emptyDoc),
+				ClientOptions.BaseURL(srv.URL),
+				ClientOptions.Secrets(secrets(map[string]string{"k": "secret"})),
+			)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -255,7 +336,11 @@ func TestStepParameterWinsOverSecurity(t *testing.T) {
 
 func TestAPIKeyCookieIsVerbatim(t *testing.T) {
 	srv, rec := newServer(t)
-	c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.Secrets(secrets(map[string]string{"k": "a=b/c"})))
+	c, err := New(
+		parseDoc(t, emptyDoc),
+		ClientOptions.BaseURL(srv.URL),
+		ClientOptions.Secrets(secrets(map[string]string{"k": "a=b/c"})),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +359,11 @@ func TestAPIKeyCookieIsVerbatim(t *testing.T) {
 
 func TestCookieHeaderParameterWins(t *testing.T) {
 	srv, rec := newServer(t)
-	c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.Secrets(secrets(map[string]string{"k": "secret"})))
+	c, err := New(
+		parseDoc(t, emptyDoc),
+		ClientOptions.BaseURL(srv.URL),
+		ClientOptions.Secrets(secrets(map[string]string{"k": "secret"})),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +395,11 @@ func TestQuerystringAndAPIKeyQuery(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv, rec := newServer(t)
-			c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.Secrets(secrets(map[string]string{"k": "secret"})))
+			c, err := New(
+				parseDoc(t, emptyDoc),
+				ClientOptions.BaseURL(srv.URL),
+				ClientOptions.Secrets(secrets(map[string]string{"k": "secret"})),
+			)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -329,7 +422,11 @@ func TestQuerystringAndAPIKeyQuery(t *testing.T) {
 func TestSecretsAreRedacted(t *testing.T) {
 	scheme := engine.SecurityScheme{Key: "k", Type: "apiKey", In: "query", Name: "key"}
 	srv, rec := newServer(t)
-	c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.Secrets(secrets(map[string]string{"k": "s3cr3t"})))
+	c, err := New(
+		parseDoc(t, emptyDoc),
+		ClientOptions.BaseURL(srv.URL),
+		ClientOptions.Secrets(secrets(map[string]string{"k": "s3cr3t"})),
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,8 +512,12 @@ func TestRedirects(t *testing.T) {
 				http.Redirect(w, r, target, http.StatusFound)
 			}))
 			t.Cleanup(srv.Close)
-			c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.HTTPClient(&http.Client{CheckRedirect: tt.check}),
-				ClientOptions.Secrets(secrets(map[string]string{"k": "s3cr3t"})))
+			c, err := New(
+				parseDoc(t, emptyDoc),
+				ClientOptions.BaseURL(srv.URL),
+				ClientOptions.HTTPClient(&http.Client{CheckRedirect: tt.check}),
+				ClientOptions.Secrets(secrets(map[string]string{"k": "s3cr3t"})),
+			)
 			if err != nil {
 				t.Fatal(err)
 			}

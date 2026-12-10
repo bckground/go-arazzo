@@ -12,14 +12,27 @@ func TestSelector(t *testing.T) {
 		want any
 	}{
 		{"jsonpath one", SelectorSpec{Context: "$response.body", Selector: "$.items[*].id", Type: "jsonpath"}, "7"},
-		{"jsonpath one number", SelectorSpec{Context: "$response.body", Selector: "$.count", Type: "jsonpath", TypeVersion: "rfc9535"}, num("2")},
-		{"jsonpath many", SelectorSpec{Context: "$response.body", Selector: "$.nums[*]", Type: "jsonpath"},
-			[]any{num("1"), num("2"), num("3")}},
-		{"jsonpath filter many", SelectorSpec{Context: "$response.body", Selector: "$.nums[?@ >= 2]", Type: "jsonpath"},
-			[]any{num("2"), num("3")}},
+		{
+			"jsonpath one number",
+			SelectorSpec{Context: "$response.body", Selector: "$.count", Type: "jsonpath", TypeVersion: "rfc9535"},
+			num("2"),
+		},
+		{
+			"jsonpath many",
+			SelectorSpec{Context: "$response.body", Selector: "$.nums[*]", Type: "jsonpath"},
+			[]any{num("1"), num("2"), num("3")},
+		},
+		{
+			"jsonpath filter many",
+			SelectorSpec{Context: "$response.body", Selector: "$.nums[?@ >= 2]", Type: "jsonpath"},
+			[]any{num("2"), num("3")},
+		},
 		{"jsonpath none", SelectorSpec{Context: "$response.body", Selector: "$.nope", Type: "jsonpath"}, nil},
-		{"jsonpath structure", SelectorSpec{Context: "$response.body", Selector: "$.items[0]", Type: "jsonpath"},
-			map[string]any{"id": "7"}},
+		{
+			"jsonpath structure",
+			SelectorSpec{Context: "$response.body", Selector: "$.items[0]", Type: "jsonpath"},
+			map[string]any{"id": "7"},
+		},
 		{"jsonpath nil context", SelectorSpec{Context: "$response.body#/nope", Selector: "$", Type: "jsonpath"}, nil},
 		{"jsonpath null node", SelectorSpec{Context: "$inputs.nil", Selector: "$", Type: "jsonpath"}, nil},
 		{"jsonpointer", SelectorSpec{Context: "$response.body", Selector: "/items/0/id", Type: "jsonpointer"}, "7"},
@@ -38,7 +51,10 @@ func TestSelector(t *testing.T) {
 }
 
 func TestSelectorNoSubstitution(t *testing.T) {
-	s, err := ParseSelector(SelectorSpec{Context: "$response.body", Selector: "$.items[?@.id == '{$inputs.id}']", Type: "jsonpath"}, V11)
+	s, err := ParseSelector(
+		SelectorSpec{Context: "$response.body", Selector: "$.items[?@.id == '{$inputs.id}']", Type: "jsonpath"},
+		V11,
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +73,16 @@ func TestSelectorErrors(t *testing.T) {
 		unsupported bool
 	}{
 		{"xpath", SelectorSpec{Context: "$response.body", Selector: "/a", Type: "xpath"}, true},
-		{"jsonpath draft", SelectorSpec{Context: "$response.body", Selector: "$", Type: "jsonpath", TypeVersion: "draft-goessner-dispatch-jsonpath-00"}, true},
+		{
+			"jsonpath draft",
+			SelectorSpec{
+				Context:     "$response.body",
+				Selector:    "$",
+				Type:        "jsonpath",
+				TypeVersion: "draft-goessner-dispatch-jsonpath-00",
+			},
+			true,
+		},
 		{"unknown type", SelectorSpec{Context: "$response.body", Selector: "$", Type: "nope"}, false},
 		{"empty type", SelectorSpec{Context: "$response.body", Selector: "$"}, false},
 		{"bad context", SelectorSpec{Context: "nope", Selector: "$", Type: "jsonpath"}, false},

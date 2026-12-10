@@ -54,13 +54,23 @@ func TestDependsOn(t *testing.T) {
 			inputs:   inputs,
 			results:  []engine.Result{jsonResult(500, `{}`)},
 			trace:    []string{"setup/s#1"},
-			failure:  &engine.Failure{Workflow: "outer", Step: "callMain", Kind: engine.FailureSubworkflow, Message: "setup"},
+			failure: &engine.Failure{
+				Workflow: "outer",
+				Step:     "callMain",
+				Kind:     engine.FailureSubworkflow,
+				Message:  "setup",
+			},
 		},
 		{
 			name:     "sub-workflow inputs checked against dependencies",
 			workflow: "outer",
 			inputs:   map[string]any{"user": "ada"},
-			failure:  &engine.Failure{Workflow: "outer", Step: "callMain", Kind: engine.FailureInput, Message: "tenant"},
+			failure: &engine.Failure{
+				Workflow: "outer",
+				Step:     "callMain",
+				Kind:     engine.FailureInput,
+				Message:  "tenant",
+			},
 		},
 	}
 	doc := loadDoc(t, "depends.arazzo.yaml")
@@ -73,7 +83,10 @@ func TestDependsOn(t *testing.T) {
 			checkOutcome(t, out, tt.outputs, tt.failure)
 			if tt.failure == nil {
 				last := effects[len(effects)-1].(engine.Call)
-				want := []engine.Parameter{{Name: "username", In: "query", Value: "tok"}, {Name: "password", In: "query", Value: "ada"}}
+				want := []engine.Parameter{
+					{Name: "username", In: "query", Value: "tok"},
+					{Name: "password", In: "query", Value: "ada"},
+				}
 				if !reflect.DeepEqual(last.Parameters, want) {
 					t.Errorf("main parameters = %+v, want %+v", last.Parameters, want)
 				}
@@ -93,9 +106,20 @@ func TestDependsOnStartInputs(t *testing.T) {
 
 func TestWorkflowsExpression(t *testing.T) {
 	w := compile(t, loadDoc(t, "workflows.arazzo.yaml"), "twice")
-	effects, out := driveEffects(t, start(t, w, nil), jsonResult(200, `{}`), jsonResult(200, `{}`), jsonResult(200, `{}`))
+	effects, out := driveEffects(
+		t,
+		start(t, w, nil),
+		jsonResult(200, `{}`),
+		jsonResult(200, `{}`),
+		jsonResult(200, `{}`),
+	)
 	check := effects[1].(engine.Call)
-	if want := []engine.Parameter{{Name: "username", In: "query", Value: "one"}}; !reflect.DeepEqual(check.Parameters, want) {
+	if want := []engine.Parameter{
+		{Name: "username", In: "query", Value: "one"},
+	}; !reflect.DeepEqual(
+		check.Parameters,
+		want,
+	) {
 		t.Errorf("check parameters = %+v, want %+v", check.Parameters, want)
 	}
 	checkOutcome(t, out, map[string]any{"v": "two", "in": "two", "unknown": nil}, nil)
@@ -103,7 +127,13 @@ func TestWorkflowsExpression(t *testing.T) {
 
 func TestTailCallRecordsReplacedWorkflows(t *testing.T) {
 	w := compile(t, loadDoc(t, "workflows.arazzo.yaml"), "tail")
-	effects, out := driveEffects(t, start(t, w, nil), jsonResult(200, `"c"`), jsonResult(200, `"e"`), jsonResult(200, `{}`))
+	effects, out := driveEffects(
+		t,
+		start(t, w, nil),
+		jsonResult(200, `"c"`),
+		jsonResult(200, `"e"`),
+		jsonResult(200, `{}`),
+	)
 	if got, want := trace(effects), []string{"chain/c#1", "echo/e#1", "needsChain/n#1"}; !slices.Equal(got, want) {
 		t.Errorf("effects = %v, want %v", got, want)
 	}
@@ -186,10 +216,16 @@ func TestDependenciesOfEnteredTargets(t *testing.T) {
 		results []engine.Result
 		trace   []string
 	}{
-		{"goto target", []engine.Result{jsonResult(200, `{"jump": true}`), jsonResult(200, `{}`), jsonResult(200, `{}`)},
-			[]string{"w/a#1", "d/x#1", "t/y#1"}},
-		{"detour target", []engine.Result{jsonResult(500, `{}`), jsonResult(200, `{}`), jsonResult(200, `{}`), jsonResult(200, `{}`)},
-			[]string{"w/a#1", "d/x#1", "t/y#1", "w/a#2"}},
+		{
+			"goto target",
+			[]engine.Result{jsonResult(200, `{"jump": true}`), jsonResult(200, `{}`), jsonResult(200, `{}`)},
+			[]string{"w/a#1", "d/x#1", "t/y#1"},
+		},
+		{
+			"detour target",
+			[]engine.Result{jsonResult(500, `{}`), jsonResult(200, `{}`), jsonResult(200, `{}`), jsonResult(200, `{}`)},
+			[]string{"w/a#1", "d/x#1", "t/y#1", "w/a#2"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -258,9 +294,13 @@ func TestStepDependsOn(t *testing.T) {
 		{
 			name:     "dependencies and output references order steps",
 			workflow: "ordered",
-			results:  []engine.Result{jsonResult(200, `"tok"`), jsonResult(200, `[{"name": "rex"}]`), jsonResult(200, `{}`)},
-			trace:    []string{"ordered/login#1", "ordered/fetch#1", "ordered/report#1"},
-			outputs:  map[string]any{"name": "rex"},
+			results: []engine.Result{
+				jsonResult(200, `"tok"`),
+				jsonResult(200, `[{"name": "rex"}]`),
+				jsonResult(200, `{}`),
+			},
+			trace:   []string{"ordered/login#1", "ordered/fetch#1", "ordered/report#1"},
+			outputs: map[string]any{"name": "rex"},
 		},
 		{
 			name:     "goto targets follow the order",
@@ -269,7 +309,13 @@ func TestStepDependsOn(t *testing.T) {
 				jsonResult(200, `"tok"`), jsonResult(200, `[{"name": "rex"}]`), jsonResult(202, `{}`),
 				jsonResult(200, `[{"name": "max"}]`), jsonResult(200, `{}`),
 			},
-			trace:   []string{"ordered/login#1", "ordered/fetch#1", "ordered/report#1", "ordered/fetch#1", "ordered/report#1"},
+			trace: []string{
+				"ordered/login#1",
+				"ordered/fetch#1",
+				"ordered/report#1",
+				"ordered/fetch#1",
+				"ordered/report#1",
+			},
 			outputs: map[string]any{"name": "max"},
 		},
 		{
@@ -296,7 +342,12 @@ func TestStepDependsOn(t *testing.T) {
 		{
 			name:     "step of a workflow that has not run",
 			workflow: "orphan",
-			failure:  &engine.Failure{Workflow: "orphan", Step: "o", Kind: engine.FailureDependency, Message: "$workflows.setup.steps.s"},
+			failure: &engine.Failure{
+				Workflow: "orphan",
+				Step:     "o",
+				Kind:     engine.FailureDependency,
+				Message:  "$workflows.setup.steps.s",
+			},
 		},
 	}
 	doc := loadDoc(t, "step-depends.arazzo.yaml")
@@ -315,10 +366,20 @@ func TestStepDependsOnParameters(t *testing.T) {
 	w := compile(t, loadDoc(t, "step-depends.arazzo.yaml"), "ordered")
 	effects, _ := driveEffects(t, start(t, w, nil),
 		jsonResult(200, `"tok"`), jsonResult(200, `[{"name": "rex"}]`), jsonResult(200, `{}`))
-	if got, want := effects[1].(engine.Call).Parameters, []engine.Parameter{{Name: "status", In: "query", Value: "tok"}}; !reflect.DeepEqual(got, want) {
+	if got, want := effects[1].(engine.Call).Parameters, []engine.Parameter{
+		{Name: "status", In: "query", Value: "tok"},
+	}; !reflect.DeepEqual(
+		got,
+		want,
+	) {
 		t.Errorf("fetch parameters = %+v, want %+v", got, want)
 	}
-	if got, want := effects[2].(engine.Call).Parameters, []engine.Parameter{{Name: "username", In: "query", Value: "rex"}}; !reflect.DeepEqual(got, want) {
+	if got, want := effects[2].(engine.Call).Parameters, []engine.Parameter{
+		{Name: "username", In: "query", Value: "rex"},
+	}; !reflect.DeepEqual(
+		got,
+		want,
+	) {
 		t.Errorf("report parameters = %+v, want %+v", got, want)
 	}
 }
@@ -337,7 +398,8 @@ func TestForwardStepReferences(t *testing.T) {
 	}
 	_, err := engine.Compile(context.Background(), inlineDoc(t, head11+steps), "w", testConfig)
 	var ce *engine.CompileError
-	if !errors.As(err, &ce) || !hasFinding(ce, engine.Finding{Workflow: "w", Step: "a"}) || !strings.Contains(err.Error(), `"b"`) {
+	if !errors.As(err, &ce) || !hasFinding(ce, engine.Finding{Workflow: "w", Step: "a"}) ||
+		!strings.Contains(err.Error(), `"b"`) {
 		t.Errorf("1.1 without dependsOn: %v, want a finding at w/a naming b", err)
 	}
 }
@@ -358,7 +420,13 @@ func TestStepDependsOnTailCalledWorkflow(t *testing.T) {
     steps:
       - {stepId: b, operationId: loginUser}
 `)
-	effects, out := driveEffects(t, start(t, compile(t, doc, "r"), nil), jsonResult(200, `{}`), jsonResult(200, `{}`), jsonResult(200, `{}`))
+	effects, out := driveEffects(
+		t,
+		start(t, compile(t, doc, "r"), nil),
+		jsonResult(200, `{}`),
+		jsonResult(200, `{}`),
+		jsonResult(200, `{}`),
+	)
 	if got, want := trace(effects), []string{"w/a#1", "v/b#1", "r/c#1"}; !slices.Equal(got, want) {
 		t.Errorf("effects = %v, want %v", got, want)
 	}

@@ -11,7 +11,13 @@ import (
 )
 
 // asyncByID resolves an AsyncAPI operation by its key under operations.
-func (c *compiler) asyncByID(l loc, field, source string, doc *asyncapi.AsyncAPI, id string, action *arazzo.StepAction) (target, bool) {
+func (c *compiler) asyncByID(
+	l loc,
+	field, source string,
+	doc *asyncapi.AsyncAPI,
+	id string,
+	action *arazzo.StepAction,
+) (target, bool) {
 	ref, _ := doc.GetOperations().Get(id)
 	op := ref.GetObject()
 	if op == nil {
@@ -21,7 +27,11 @@ func (c *compiler) asyncByID(l loc, field, source string, doc *asyncapi.AsyncAPI
 	ch := op.GetChannel().GetChannel()
 	key := channelKey(doc, op.GetChannel())
 	if key == "" {
-		c.fail(l, field, fmt.Errorf("the channel of operation %q is not one of the channels of source description %q", id, source))
+		c.fail(
+			l,
+			field,
+			fmt.Errorf("the channel of operation %q is not one of the channels of source description %q", id, source),
+		)
 		return target{}, false
 	}
 	t := target{source: source, kind: asyncKind(action), op: Operation{ID: id, Channel: key}}

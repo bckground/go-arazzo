@@ -66,7 +66,13 @@ func (c *compiler) workflow(w *arazzo.Workflow) *flow {
 // actions are a workflow's own success and failure actions.
 type actions struct{ success, failure []action }
 
-func (c *compiler) step(workflowID string, s *arazzo.Step, inherited []rawParam, index map[string]int, shared actions) *step {
+func (c *compiler) step(
+	workflowID string,
+	s *arazzo.Step,
+	inherited []rawParam,
+	index map[string]int,
+	shared actions,
+) *step {
 	l := loc{workflow: workflowID, step: s.StepID}
 	st := &step{id: s.StepID, doc: index[s.StepID], deps: c.stepDeps(l, s, index)}
 	own := c.resolveParams(s.Parameters)

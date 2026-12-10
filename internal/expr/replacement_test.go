@@ -19,28 +19,88 @@ func TestReplacementApply(t *testing.T) {
 		spec ReplacementSpec
 		want any
 	}{
-		{"pointer replace", ReplacementSpec{Target: "/a/b", Value: "new"},
-			map[string]any{"a": map[string]any{"b": "new"}, "list": []any{"x", "y"}, "items": payload().(map[string]any)["items"]}},
-		{"explicit pointer type", ReplacementSpec{Target: "/a/b", TargetSelectorType: "jsonpointer", Value: num("1")},
-			map[string]any{"a": map[string]any{"b": num("1")}, "list": []any{"x", "y"}, "items": payload().(map[string]any)["items"]}},
-		{"create final key", ReplacementSpec{Target: "/a/c", Value: "$inputs.name"},
-			map[string]any{"a": map[string]any{"b": "old", "c": "Ada"}, "list": []any{"x", "y"}, "items": payload().(map[string]any)["items"]}},
-		{"slice index", ReplacementSpec{Target: "/list/1", Value: true},
-			map[string]any{"a": map[string]any{"b": "old"}, "list": []any{"x", true}, "items": payload().(map[string]any)["items"]}},
-		{"escaped key", ReplacementSpec{Target: "/a~1b", Value: "v"},
-			map[string]any{"a": map[string]any{"b": "old"}, "list": []any{"x", "y"}, "items": payload().(map[string]any)["items"], "a/b": "v"}},
+		{
+			"pointer replace",
+			ReplacementSpec{Target: "/a/b", Value: "new"},
+			map[string]any{
+				"a":     map[string]any{"b": "new"},
+				"list":  []any{"x", "y"},
+				"items": payload().(map[string]any)["items"],
+			},
+		},
+		{
+			"explicit pointer type",
+			ReplacementSpec{Target: "/a/b", TargetSelectorType: "jsonpointer", Value: num("1")},
+			map[string]any{
+				"a":     map[string]any{"b": num("1")},
+				"list":  []any{"x", "y"},
+				"items": payload().(map[string]any)["items"],
+			},
+		},
+		{
+			"create final key",
+			ReplacementSpec{Target: "/a/c", Value: "$inputs.name"},
+			map[string]any{
+				"a":     map[string]any{"b": "old", "c": "Ada"},
+				"list":  []any{"x", "y"},
+				"items": payload().(map[string]any)["items"],
+			},
+		},
+		{
+			"slice index",
+			ReplacementSpec{Target: "/list/1", Value: true},
+			map[string]any{
+				"a":     map[string]any{"b": "old"},
+				"list":  []any{"x", true},
+				"items": payload().(map[string]any)["items"],
+			},
+		},
+		{
+			"escaped key",
+			ReplacementSpec{Target: "/a~1b", Value: "v"},
+			map[string]any{
+				"a":     map[string]any{"b": "old"},
+				"list":  []any{"x", "y"},
+				"items": payload().(map[string]any)["items"],
+				"a/b":   "v",
+			},
+		},
 		{"root", ReplacementSpec{Target: "", Value: "{$inputs.name}!"}, "Ada!"},
-		{"structure value", ReplacementSpec{Target: "/a", Value: map[string]any{"n": "$inputs.n"}},
-			map[string]any{"a": map[string]any{"n": num("3")}, "list": []any{"x", "y"}, "items": payload().(map[string]any)["items"]}},
-		{"jsonpath all", ReplacementSpec{Target: "$.items[*].id", TargetSelectorType: "jsonpath", Value: "z"},
-			map[string]any{"a": map[string]any{"b": "old"}, "list": []any{"x", "y"},
-				"items": []any{map[string]any{"id": "z"}, map[string]any{"id": "z"}}}},
-		{"jsonpath filter", ReplacementSpec{Target: "$.items[?@.id == '2'].id", TargetSelectorType: "jsonpath", Value: num("9")},
-			map[string]any{"a": map[string]any{"b": "old"}, "list": []any{"x", "y"},
-				"items": []any{map[string]any{"id": "1"}, map[string]any{"id": num("9")}}}},
+		{
+			"structure value",
+			ReplacementSpec{Target: "/a", Value: map[string]any{"n": "$inputs.n"}},
+			map[string]any{
+				"a":     map[string]any{"n": num("3")},
+				"list":  []any{"x", "y"},
+				"items": payload().(map[string]any)["items"],
+			},
+		},
+		{
+			"jsonpath all",
+			ReplacementSpec{Target: "$.items[*].id", TargetSelectorType: "jsonpath", Value: "z"},
+			map[string]any{
+				"a": map[string]any{"b": "old"}, "list": []any{"x", "y"},
+				"items": []any{map[string]any{"id": "z"}, map[string]any{"id": "z"}},
+			},
+		},
+		{
+			"jsonpath filter",
+			ReplacementSpec{Target: "$.items[?@.id == '2'].id", TargetSelectorType: "jsonpath", Value: num("9")},
+			map[string]any{
+				"a": map[string]any{"b": "old"}, "list": []any{"x", "y"},
+				"items": []any{map[string]any{"id": "1"}, map[string]any{"id": num("9")}},
+			},
+		},
 		{"jsonpath root", ReplacementSpec{Target: "$", TargetSelectorType: "jsonpath", Value: "r"}, "r"},
-		{"jsonpath null value", ReplacementSpec{Target: "$.a.b", TargetSelectorType: "jsonpath", Value: nil},
-			map[string]any{"a": map[string]any{"b": nil}, "list": []any{"x", "y"}, "items": payload().(map[string]any)["items"]}},
+		{
+			"jsonpath null value",
+			ReplacementSpec{Target: "$.a.b", TargetSelectorType: "jsonpath", Value: nil},
+			map[string]any{
+				"a":     map[string]any{"b": nil},
+				"list":  []any{"x", "y"},
+				"items": payload().(map[string]any)["items"],
+			},
+		},
 	}
 	for _, v := range []Version{V10, V11} {
 		for _, tt := range tests {
@@ -120,7 +180,10 @@ func TestReplacementParseErrors(t *testing.T) {
 }
 
 func TestReplacementStepRefs(t *testing.T) {
-	r, _ := ParseReplacement(ReplacementSpec{Target: "/a", Value: []any{"$steps.b.outputs.x", "$steps.a.outputs.x"}}, V10)
+	r, _ := ParseReplacement(
+		ReplacementSpec{Target: "/a", Value: []any{"$steps.b.outputs.x", "$steps.a.outputs.x"}},
+		V10,
+	)
 	assertEqual(t, r.StepRefs(), []string{"a", "b"})
 	r, _ = ParseReplacement(ReplacementSpec{Target: "/a", Value: "v"}, V10)
 	assertEqual(t, r.StepRefs(), []string(nil))

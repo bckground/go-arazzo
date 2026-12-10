@@ -71,13 +71,19 @@ func TestReceiveSteps(t *testing.T) {
 			outputs: map[string]any{"orderId": json.Number("7")},
 		},
 		{
-			name: "failure surfaces only at the join", workflow: "early",
-			start: []string{"early/confirm#1", "early/place#1"},
+			name:     "failure surfaces only at the join",
+			workflow: "early",
+			start:    []string{"early/confirm#1", "early/place#1"},
 			deliveries: []delivery{
 				{"early/confirm#1", bad, []string{"early/place#1"}},
 				{"early/place#1", jsonResult(200, `{}`), nil},
 			},
-			failure: &engine.Failure{Workflow: "early", Step: "confirm", Kind: engine.FailureCriteria, Message: "status"},
+			failure: &engine.Failure{
+				Workflow: "early",
+				Step:     "confirm",
+				Kind:     engine.FailureCriteria,
+				Message:  "status",
+			},
 		},
 		{
 			name: "output reference join", workflow: "refjoin",
@@ -108,13 +114,19 @@ func TestReceiveSteps(t *testing.T) {
 			outputs: map[string]any{"orderId": json.Number("7"), "shipmentId": json.Number("9")},
 		},
 		{
-			name: "end joins in document order", workflow: "pair",
-			start: []string{"pair/confirm#1", "pair/ship#1"},
+			name:     "end joins in document order",
+			workflow: "pair",
+			start:    []string{"pair/confirm#1", "pair/ship#1"},
 			deliveries: []delivery{
 				{"pair/ship#1", bad, []string{"pair/confirm#1"}},
 				{"pair/confirm#1", bad, nil},
 			},
-			failure: &engine.Failure{Workflow: "pair", Step: "confirm", Kind: engine.FailureCriteria, Message: "status"},
+			failure: &engine.Failure{
+				Workflow: "pair",
+				Step:     "confirm",
+				Kind:     engine.FailureCriteria,
+				Message:  "status",
+			},
 		},
 		{
 			name: "join: success, no action", workflow: "actions",
@@ -141,7 +153,11 @@ func TestReceiveSteps(t *testing.T) {
 			start: []string{"actions/confirm#1", "actions/ping#1"},
 			deliveries: []delivery{
 				{"actions/ping#1", jsonResult(200, `{}`), []string{"actions/confirm#1"}},
-				{"actions/confirm#1", message(`{"status": "ok", "next": "alt", "orderId": 1}`), []string{"actions/alt#1"}},
+				{
+					"actions/confirm#1",
+					message(`{"status": "ok", "next": "alt", "orderId": 1}`),
+					[]string{"actions/alt#1"},
+				},
 				{"actions/alt#1", jsonResult(200, `{}`), nil},
 			},
 			outputs: map[string]any{"orderId": json.Number("1")},
@@ -159,14 +175,20 @@ func TestReceiveSteps(t *testing.T) {
 			outputs: map[string]any{"orderId": json.Number("7")},
 		},
 		{
-			name: "join: failure retry exhausted", workflow: "actions",
-			start: []string{"actions/confirm#1", "actions/ping#1"},
+			name:     "join: failure retry exhausted",
+			workflow: "actions",
+			start:    []string{"actions/confirm#1", "actions/ping#1"},
 			deliveries: []delivery{
 				{"actions/ping#1", jsonResult(200, `{}`), []string{"actions/confirm#1"}},
 				{"actions/confirm#1", message(`{"status": "retry"}`), []string{"actions/confirm#2"}},
 				{"actions/confirm#2", message(`{"status": "retry"}`), nil},
 			},
-			failure: &engine.Failure{Workflow: "actions", Step: "confirm", Kind: engine.FailureCriteria, Message: "status"},
+			failure: &engine.Failure{
+				Workflow: "actions",
+				Step:     "confirm",
+				Kind:     engine.FailureCriteria,
+				Message:  "status",
+			},
 		},
 		{
 			name: "join: failure goto", workflow: "actions",
@@ -179,22 +201,34 @@ func TestReceiveSteps(t *testing.T) {
 			outputs: map[string]any{"orderId": nil},
 		},
 		{
-			name: "join: failure end", workflow: "actions",
-			start: []string{"actions/confirm#1", "actions/ping#1"},
+			name:     "join: failure end",
+			workflow: "actions",
+			start:    []string{"actions/confirm#1", "actions/ping#1"},
 			deliveries: []delivery{
 				{"actions/confirm#1", message(`{"status": "stop"}`), []string{"actions/ping#1"}},
 				{"actions/ping#1", jsonResult(200, `{}`), nil},
 			},
-			failure: &engine.Failure{Workflow: "actions", Step: "confirm", Kind: engine.FailureCriteria, Message: "status"},
+			failure: &engine.Failure{
+				Workflow: "actions",
+				Step:     "confirm",
+				Kind:     engine.FailureCriteria,
+				Message:  "status",
+			},
 		},
 		{
-			name: "join: call error", workflow: "actions",
-			start: []string{"actions/confirm#1", "actions/ping#1"},
+			name:     "join: call error",
+			workflow: "actions",
+			start:    []string{"actions/confirm#1", "actions/ping#1"},
 			deliveries: []delivery{
 				{"actions/confirm#1", engine.Result{Err: "timeout"}, []string{"actions/ping#1"}},
 				{"actions/ping#1", jsonResult(200, `{}`), nil},
 			},
-			failure: &engine.Failure{Workflow: "actions", Step: "confirm", Kind: engine.FailureCall, Message: "timeout"},
+			failure: &engine.Failure{
+				Workflow: "actions",
+				Step:     "confirm",
+				Kind:     engine.FailureCall,
+				Message:  "timeout",
+			},
 		},
 		{
 			name: "end join", workflow: "cancel",
@@ -359,7 +393,12 @@ func TestJoinsBeforeReading(t *testing.T) {
 		}
 		deliver(t, m, "inherited/confirm#1", message(`{"orderId": 5}`))
 		use := m.Pending()[0].(engine.Call)
-		if want := []engine.Parameter{{Name: "petId", In: "path", Value: json.Number("5")}}; !reflect.DeepEqual(use.Parameters, want) {
+		if want := []engine.Parameter{
+			{Name: "petId", In: "path", Value: json.Number("5")},
+		}; !reflect.DeepEqual(
+			use.Parameters,
+			want,
+		) {
 			t.Errorf("use parameters = %+v, want %+v", use.Parameters, want)
 		}
 	})
@@ -371,7 +410,10 @@ func TestJoinsBeforeReading(t *testing.T) {
 		}
 		deliver(t, m, "detourjoin/confirm#1", message(`{"orderId": 7}`))
 		use := m.Pending()[0].(engine.Call)
-		if want := []engine.Parameter{{Name: "petId", In: "path", Value: json.Number("7")}}; use.Step != "use" || !reflect.DeepEqual(use.Parameters, want) {
+		if want := []engine.Parameter{
+			{Name: "petId", In: "path", Value: json.Number("7")},
+		}; use.Step != "use" ||
+			!reflect.DeepEqual(use.Parameters, want) {
 			t.Errorf("detour call = %+v, want use with %+v", use, want)
 		}
 	})
@@ -382,7 +424,10 @@ func TestJoinsBeforeReading(t *testing.T) {
 func TestReceiveParameters(t *testing.T) {
 	m := start(t, compile(t, loadDoc(t, "async.arazzo.yaml"), "inherited"), nil)
 	confirm := m.Pending()[0].(engine.Call)
-	if want := []engine.Parameter{{Name: "X-Filter", In: "header", Value: "urgent"}}; !reflect.DeepEqual(confirm.Parameters, want) || confirm.Body != nil {
+	if want := []engine.Parameter{
+		{Name: "X-Filter", In: "header", Value: "urgent"},
+	}; !reflect.DeepEqual(confirm.Parameters, want) ||
+		confirm.Body != nil {
 		t.Errorf("receive = %+v, want parameters %+v and no body", confirm, want)
 	}
 

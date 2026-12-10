@@ -33,7 +33,12 @@ func (c *compiler) body(l loc, rb *arazzo.RequestBody, declared []string) *body 
 
 // replacement compiles a payload replacement. XPath targets, XML payloads and
 // non-RFC 9535 JSONPath are unsupported.
-func (c *compiler) replacement(l loc, field string, r *arazzo.PayloadReplacement, contentType string) (replacement, bool) {
+func (c *compiler) replacement(
+	l loc,
+	field string,
+	r *arazzo.PayloadReplacement,
+	contentType string,
+) (replacement, bool) {
 	spec := expr.ReplacementSpec{Target: string(r.Target)}
 	if isXML(contentType) {
 		c.fail(l, field, unsupported("XML payload replacements"))
@@ -41,7 +46,8 @@ func (c *compiler) replacement(l loc, field string, r *arazzo.PayloadReplacement
 	}
 	if ts := r.TargetSelectorType; ts.IsTypeProvided() {
 		spec.TargetSelectorType = string(ts.GetType())
-		if v := ts.GetVersion(); ts.GetType() == crit.CriterionTypeJsonPath && v != "" && v != crit.CriterionTypeVersionRFC9535 {
+		if v := ts.GetVersion(); ts.GetType() == crit.CriterionTypeJsonPath && v != "" &&
+			v != crit.CriterionTypeVersionRFC9535 {
 			c.fail(l, field, unsupported(fmt.Sprintf("jsonpath %s", v)))
 			return replacement{}, false
 		}

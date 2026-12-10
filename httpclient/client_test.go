@@ -29,7 +29,13 @@ paths: {}
 		want    string
 		wantErr bool
 	}{
-		{"option wins", withServers, []ClientOption{ClientOptions.BaseURL("http://opt.test/x/")}, "http://opt.test/x", false},
+		{
+			"option wins",
+			withServers,
+			[]ClientOption{ClientOptions.BaseURL("http://opt.test/x/")},
+			"http://opt.test/x",
+			false,
+		},
 		{"first server with defaults", withServers, nil, "http://example.test:8080/base", false},
 		{"neither", emptyDoc, nil, "", true},
 		{"relative server", strings.Replace(withServers, "{scheme}://{host}:{port}/base", "/v1", 1), nil, "", true},
@@ -59,7 +65,10 @@ func TestDoResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := c.Do(context.Background(), engine.Call{Kind: engine.KindHTTP, Operation: engine.Operation{Method: "get", Path: "/things"}})
+	res, err := c.Do(
+		context.Background(),
+		engine.Call{Kind: engine.KindHTTP, Operation: engine.Operation{Method: "get", Path: "/things"}},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +130,10 @@ func TestDoTransportError(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := c.Do(ctx, engine.Call{Kind: engine.KindHTTP, Operation: engine.Operation{Method: "get", Path: "/"}}); err == nil {
+	if _, err := c.Do(
+		ctx,
+		engine.Call{Kind: engine.KindHTTP, Operation: engine.Operation{Method: "get", Path: "/"}},
+	); err == nil {
 		t.Fatal("want error")
 	}
 }
@@ -135,20 +147,70 @@ func TestBody(t *testing.T) {
 		wantErr     bool
 		headerParam string
 	}{
-		{"json", &engine.Body{ContentType: "application/json", Payload: map[string]any{"b": json.Number("1.50"), "a": []any{"x", nil, true}}},
-			"application/json", `{"a":["x",null,true],"b":1.50}`, false, ""},
-		{"json suffix", &engine.Body{ContentType: "application/vnd.api+json", Payload: "s"},
-			"application/vnd.api+json", `"s"`, false, ""},
-		{"json with charset", &engine.Body{ContentType: "application/json; charset=utf-8", Payload: []any{}},
-			"application/json; charset=utf-8", `[]`, false, ""},
-		{"form", &engine.Body{ContentType: "application/x-www-form-urlencoded", Payload: map[string]any{"b": "x y", "a": []any{"1", json.Number("2")}}},
-			"application/x-www-form-urlencoded", "a=1&a=2&b=x+y", false, ""},
-		{"form non-map", &engine.Body{ContentType: "application/x-www-form-urlencoded", Payload: "x"}, "", "", true, ""},
+		{
+			"json",
+			&engine.Body{
+				ContentType: "application/json",
+				Payload:     map[string]any{"b": json.Number("1.50"), "a": []any{"x", nil, true}},
+			},
+			"application/json",
+			`{"a":["x",null,true],"b":1.50}`,
+			false,
+			"",
+		},
+		{
+			"json suffix", &engine.Body{ContentType: "application/vnd.api+json", Payload: "s"},
+			"application/vnd.api+json", `"s"`, false, "",
+		},
+		{
+			"json with charset", &engine.Body{ContentType: "application/json; charset=utf-8", Payload: []any{}},
+			"application/json; charset=utf-8", `[]`, false, "",
+		},
+		{
+			"form",
+			&engine.Body{
+				ContentType: "application/x-www-form-urlencoded",
+				Payload:     map[string]any{"b": "x y", "a": []any{"1", json.Number("2")}},
+			},
+			"application/x-www-form-urlencoded",
+			"a=1&a=2&b=x+y",
+			false,
+			"",
+		},
+		{
+			"form non-map",
+			&engine.Body{ContentType: "application/x-www-form-urlencoded", Payload: "x"},
+			"",
+			"",
+			true,
+			"",
+		},
 		{"text string", &engine.Body{ContentType: "text/plain", Payload: "hi"}, "text/plain", "hi", false, ""},
-		{"other bytes", &engine.Body{ContentType: "application/octet-stream", Payload: []byte{1, 2}}, "application/octet-stream", "\x01\x02", false, ""},
+		{
+			"other bytes",
+			&engine.Body{ContentType: "application/octet-stream", Payload: []byte{1, 2}},
+			"application/octet-stream",
+			"\x01\x02",
+			false,
+			"",
+		},
 		{"text map", &engine.Body{ContentType: "text/plain", Payload: map[string]any{}}, "", "", true, ""},
-		{"multipart", &engine.Body{ContentType: "multipart/form-data", Payload: map[string]any{"a": "b"}}, "", "", true, ""},
-		{"header param sets content type", &engine.Body{ContentType: "application/json", Payload: "s"}, "application/x-custom", `"s"`, false, "application/x-custom"},
+		{
+			"multipart",
+			&engine.Body{ContentType: "multipart/form-data", Payload: map[string]any{"a": "b"}},
+			"",
+			"",
+			true,
+			"",
+		},
+		{
+			"header param sets content type",
+			&engine.Body{ContentType: "application/json", Payload: "s"},
+			"application/x-custom",
+			`"s"`,
+			false,
+			"application/x-custom",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -157,7 +219,11 @@ func TestBody(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			call := engine.Call{Kind: engine.KindHTTP, Operation: engine.Operation{Method: "post", Path: "/"}, Body: tt.body}
+			call := engine.Call{
+				Kind:      engine.KindHTTP,
+				Operation: engine.Operation{Method: "post", Path: "/"},
+				Body:      tt.body,
+			}
 			if tt.headerParam != "" {
 				call.Parameters = []engine.Parameter{{Name: "Content-Type", In: "header", Value: tt.headerParam}}
 			}

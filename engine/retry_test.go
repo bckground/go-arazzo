@@ -24,9 +24,14 @@ func TestRetry(t *testing.T) {
 			trace:   []string{"retry/a#1", "sleep 2s", "retry/a#2"},
 		},
 		{
-			name:    "exhausted retry then next action",
-			results: []engine.Result{jsonResult(503, `{}`), jsonResult(503, `{}`), jsonResult(503, `{}`), jsonResult(200, `{}`)},
-			trace:   []string{"retry/a#1", "sleep 2s", "retry/a#2", "sleep 2s", "retry/a#3", "retry/fallback#1"},
+			name: "exhausted retry then next action",
+			results: []engine.Result{
+				jsonResult(503, `{}`),
+				jsonResult(503, `{}`),
+				jsonResult(503, `{}`),
+				jsonResult(200, `{}`),
+			},
+			trace: []string{"retry/a#1", "sleep 2s", "retry/a#2", "sleep 2s", "retry/a#3", "retry/fallback#1"},
 		},
 		{
 			name:    "default limit is one",
@@ -34,15 +39,25 @@ func TestRetry(t *testing.T) {
 			trace:   []string{"retry/a#1", "retry/a#2", "retry/fallback#1"},
 		},
 		{
-			name:    "counters are per action",
-			results: []engine.Result{jsonResult(503, `{}`), jsonResult(500, `{}`), jsonResult(503, `{}`), jsonResult(200, `{}`)},
-			trace:   []string{"retry/a#1", "sleep 2s", "retry/a#2", "retry/a#3", "sleep 2s", "retry/a#4"},
+			name: "counters are per action",
+			results: []engine.Result{
+				jsonResult(503, `{}`),
+				jsonResult(500, `{}`),
+				jsonResult(503, `{}`),
+				jsonResult(200, `{}`),
+			},
+			trace: []string{"retry/a#1", "sleep 2s", "retry/a#2", "retry/a#3", "sleep 2s", "retry/a#4"},
 		},
 		{
 			name:    "no matching action",
 			results: []engine.Result{jsonResult(418, `{}`)},
 			trace:   []string{"retry/a#1"},
-			failure: &engine.Failure{Workflow: "retry", Step: "a", Kind: engine.FailureCriteria, Message: "$statusCode == 200"},
+			failure: &engine.Failure{
+				Workflow: "retry",
+				Step:     "a",
+				Kind:     engine.FailureCriteria,
+				Message:  "$statusCode == 200",
+			},
 		},
 		{
 			name:    "step detour after the delay",
@@ -115,16 +130,44 @@ func TestRetryDelay(t *testing.T) {
 		{name: "seconds, lower-case name", headers: map[string][]string{"retry-after": {"7"}}, want: 7 * time.Second},
 		{name: "first value", headers: map[string][]string{"Retry-After": {"3", "9"}}, want: 3 * time.Second},
 		{name: "zero seconds", headers: map[string][]string{"Retry-After": {"0"}}, want: 0},
-		{name: "date", headers: map[string][]string{"Retry-After": {"Wed, 09 Dec 2026 10:00:10 GMT"}, "Date": {now}}, want: 10 * time.Second},
-		{name: "date, RFC 850", headers: map[string][]string{"Retry-After": {"Wednesday, 09-Dec-26 10:00:04 GMT"}, "Date": {now}}, want: 4 * time.Second},
-		{name: "past date", headers: map[string][]string{"Retry-After": {"Wed, 09 Dec 2026 09:59:00 GMT"}, "Date": {now}}, want: 0},
-		{name: "date without Date header", headers: map[string][]string{"Retry-After": {"Wed, 09 Dec 2026 10:00:10 GMT"}}, want: 2 * time.Second},
-		{name: "date with invalid Date header", headers: map[string][]string{"Retry-After": {"Wed, 09 Dec 2026 10:00:10 GMT"}, "Date": {"yesterday"}}, want: 2 * time.Second},
+		{
+			name:    "date",
+			headers: map[string][]string{"Retry-After": {"Wed, 09 Dec 2026 10:00:10 GMT"}, "Date": {now}},
+			want:    10 * time.Second,
+		},
+		{
+			name:    "date, RFC 850",
+			headers: map[string][]string{"Retry-After": {"Wednesday, 09-Dec-26 10:00:04 GMT"}, "Date": {now}},
+			want:    4 * time.Second,
+		},
+		{
+			name:    "past date",
+			headers: map[string][]string{"Retry-After": {"Wed, 09 Dec 2026 09:59:00 GMT"}, "Date": {now}},
+			want:    0,
+		},
+		{
+			name:    "date without Date header",
+			headers: map[string][]string{"Retry-After": {"Wed, 09 Dec 2026 10:00:10 GMT"}},
+			want:    2 * time.Second,
+		},
+		{
+			name:    "date with invalid Date header",
+			headers: map[string][]string{"Retry-After": {"Wed, 09 Dec 2026 10:00:10 GMT"}, "Date": {"yesterday"}},
+			want:    2 * time.Second,
+		},
 		{name: "invalid value", headers: map[string][]string{"Retry-After": {"-5"}}, want: 2 * time.Second},
 		{name: "decimal value", headers: map[string][]string{"Retry-After": {"1.5"}}, want: 2 * time.Second},
 		{name: "seconds clamped", headers: map[string][]string{"Retry-After": {"3600"}}, want: time.Minute},
-		{name: "huge seconds clamped", headers: map[string][]string{"Retry-After": {"99999999999999999999"}}, want: time.Minute},
-		{name: "date clamped", headers: map[string][]string{"Retry-After": {"Thu, 10 Dec 2026 10:00:00 GMT"}, "Date": {now}}, want: time.Minute},
+		{
+			name:    "huge seconds clamped",
+			headers: map[string][]string{"Retry-After": {"99999999999999999999"}},
+			want:    time.Minute,
+		},
+		{
+			name:    "date clamped",
+			headers: map[string][]string{"Retry-After": {"Thu, 10 Dec 2026 10:00:00 GMT"}, "Date": {now}},
+			want:    time.Minute,
+		},
 		{name: "retryAfter clamped", max: time.Second, want: time.Second},
 	}
 	doc := inlineDoc(t, head10+`workflows:

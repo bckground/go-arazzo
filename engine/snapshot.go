@@ -182,7 +182,13 @@ func (w *Workflow) checkActivation(fl *flow, step int, d *detour, join *activati
 // from the source descriptions. Targets are hashed as resolved, since the
 // library's serialisation of a source document keeps external references
 // unresolved.
-func fingerprint(ctx context.Context, units map[string]*unit, workflowID string, cfg Config, flows map[string]*flow) (string, error) {
+func fingerprint(
+	ctx context.Context,
+	units map[string]*unit,
+	workflowID string,
+	cfg Config,
+	flows map[string]*flow,
+) (string, error) {
 	docs := make([][]byte, 0, 2*len(units))
 	for _, path := range slices.Sorted(maps.Keys(units)) {
 		var doc bytes.Buffer
@@ -214,8 +220,10 @@ func fingerprint(ctx context.Context, units map[string]*unit, workflowID string,
 			if s.workflow != "" {
 				continue
 			}
-			t := target{Workflow: id, Step: s.id, Source: s.source, Kind: s.kind, Operation: s.op,
-				Timeout: s.timeout, Security: s.security}
+			t := target{
+				Workflow: id, Step: s.id, Source: s.source, Kind: s.kind, Operation: s.op,
+				Timeout: s.timeout, Security: s.security,
+			}
 			if s.body != nil {
 				t.ContentType = s.body.contentType
 			}

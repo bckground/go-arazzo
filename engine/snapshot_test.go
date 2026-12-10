@@ -118,7 +118,10 @@ func TestRestoreRejectsMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	petSnap := snapshot(t, start(t, compile(t, loadDoc(t, "pet-1.0.arazzo.yaml"), "loginUserAndRetrievePet"), petInputs))
+	petSnap := snapshot(
+		t,
+		start(t, compile(t, loadDoc(t, "pet-1.0.arazzo.yaml"), "loginUserAndRetrievePet"), petInputs),
+	)
 	tests := []struct {
 		name     string
 		w        *engine.Workflow
@@ -334,16 +337,37 @@ func TestInvalidUTF8NeverEntersState(t *testing.T) {
 		result engine.Result
 		want   engine.Outcome
 	}{
-		{"input", map[string]any{"name": bad}, engine.Result{Status: 200}, engine.Outcome{Outputs: outputs("in", fixed)}},
-		{"input key", map[string]any{"obj": map[string]any{bad: "x"}}, engine.Result{Status: 200},
-			engine.Outcome{Outputs: outputs("obj", map[string]any{fixed: "x"})}},
-		{"text body", nil, engine.Result{Status: 200, ContentType: "text/plain", Body: []byte(bad)},
-			engine.Outcome{Outputs: outputs("body", fixed)}},
-		{"header value", nil, engine.Result{Status: 200, Headers: map[string][]string{"X-Bad": {bad}}},
-			engine.Outcome{Outputs: outputs("header", fixed)}},
+		{
+			"input",
+			map[string]any{"name": bad},
+			engine.Result{Status: 200},
+			engine.Outcome{Outputs: outputs("in", fixed)},
+		},
+		{
+			"input key",
+			map[string]any{"obj": map[string]any{bad: "x"}},
+			engine.Result{Status: 200},
+			engine.Outcome{Outputs: outputs("obj", map[string]any{fixed: "x"})},
+		},
+		{
+			"text body", nil,
+			engine.Result{Status: 200, ContentType: "text/plain", Body: []byte(bad)},
+			engine.Outcome{Outputs: outputs("body", fixed)},
+		},
+		{
+			"header value", nil,
+			engine.Result{Status: 200, Headers: map[string][]string{"X-Bad": {bad}}},
+			engine.Outcome{Outputs: outputs("header", fixed)},
+		},
 		{"url", nil, engine.Result{Status: 200, URL: bad}, engine.Outcome{Outputs: outputs("url", fixed)}},
-		{"error", nil, engine.Result{Err: bad},
-			engine.Outcome{Failure: &engine.Failure{Workflow: "w", Step: "a", Kind: engine.FailureCall, Message: fixed}}},
+		{
+			"error",
+			nil,
+			engine.Result{Err: bad},
+			engine.Outcome{
+				Failure: &engine.Failure{Workflow: "w", Step: "a", Kind: engine.FailureCall, Message: fixed},
+			},
+		},
 	}
 	roundTrip := func(t *testing.T, m *engine.Machine) *engine.Machine {
 		t.Helper()
@@ -475,11 +499,19 @@ workflows:
 			}
 		}, "outcome or frames"},
 		{"outcome and frames", func(s state) { s["outcome"] = state{"outputs": state{}} }, "outcome or frames"},
-		{"outcome and pending", func(s state) { s["outcome"], s["frames"] = state{"outputs": state{}}, []any{} }, "pending"},
+		{
+			"outcome and pending",
+			func(s state) { s["outcome"], s["frames"] = state{"outputs": state{}}, []any{} },
+			"pending",
+		},
 		{"no completed map", func(s state) { delete(s, "completed") }, "completed"},
 		{"unknown completed workflow", func(s state) { s["completed"].(state)["nope"] = state{} }, "nope"},
 		{"unknown frame workflow", func(s state) { frame(s, 1)["workflow"] = "nope" }, "nope"},
-		{"unknown replaced workflow", func(s state) { frame(s, 1)["replaced"] = []any{state{"workflow": "nope"}} }, "nope"},
+		{
+			"unknown replaced workflow",
+			func(s state) { frame(s, 1)["replaced"] = []any{state{"workflow": "nope"}} },
+			"nope",
+		},
 		{"no step outputs", func(s state) { frame(s, 0)["outputs"] = nil }, "outputs"},
 		{"step past the end", func(s state) { frame(s, 1)["step"] = 2 }, "step 2"},
 		{"negative step", func(s state) { frame(s, 1)["step"] = -1 }, "step -1"},
@@ -493,7 +525,11 @@ workflows:
 			f := frame(s, 1)
 			f["step"], f["detour"] = 1, state{"step": 0}
 		}, "detour"},
-		{"in-flight step out of range", func(s state) { frame(s, 0)["inFlight"].([]any)[0].(state)["step"] = 5 }, "step 5"},
+		{
+			"in-flight step out of range",
+			func(s state) { frame(s, 0)["inFlight"].([]any)[0].(state)["step"] = 5 },
+			"step 5",
+		},
 		{"settled step out of range", func(s state) {
 			inf := frame(s, 0)["inFlight"].([]any)[0].(state)
 			inf["step"], inf["settled"] = 5, state{"outputs": state{}}

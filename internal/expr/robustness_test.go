@@ -7,15 +7,90 @@ import (
 )
 
 var malformed = []string{
-	"", " ", "$", "$$", "${", "{", "}", "{}", "{$", "{$}", "{$}}", "{{$url}}", "$.", "$..", "$[", "$]", "$#", "#", "#/",
-	"$response.body#", "$response.body##/a", "$response.body#/~", "$response.body#/~9", "$inputs.#/a", "$inputs..a",
-	"$inputs.a.", "$steps..outputs.x", "$steps.a.outputs.", "$workflows...", "$sourceDescriptions..",
-	"$response.header.", "$response.header.\x00", "\x00", "\xff\xfe", "$inputs.\xff", "'", "''", "'''", "(", "()", "((((",
-	"))))", "!!!!", "&&", "||", "<", ">=", "==", "1e", "1e+", "1e999999999 < 2", "1e999999999 == 1e-999999999", "-", "--1", "1.", ".1", "0x10", "1_0", "[0]", "$url[0]",
-	"$url.", "$url..a", "$url[", "$url[]", "$url[-1]", "$url[99999999999999999999]", "true false", "null null",
-	"$response.body[0][1][2]", "$[?", "$[?@", "$[?(@.a ==", "$..[?@..a]", "$.a[?@.b ==]", "[[[", "(*", "\\", "\"",
-	strings.Repeat("(", 5000), strings.Repeat("!", 5000), strings.Repeat("[", 5000), "{$" + strings.Repeat("a", 5000),
-	strings.Repeat("$.a", 3000), "$.a[?" + strings.Repeat("(@.a || ", 500),
+	"",
+	" ",
+	"$",
+	"$$",
+	"${",
+	"{",
+	"}",
+	"{}",
+	"{$",
+	"{$}",
+	"{$}}",
+	"{{$url}}",
+	"$.",
+	"$..",
+	"$[",
+	"$]",
+	"$#",
+	"#",
+	"#/",
+	"$response.body#",
+	"$response.body##/a",
+	"$response.body#/~",
+	"$response.body#/~9",
+	"$inputs.#/a",
+	"$inputs..a",
+	"$inputs.a.",
+	"$steps..outputs.x",
+	"$steps.a.outputs.",
+	"$workflows...",
+	"$sourceDescriptions..",
+	"$response.header.",
+	"$response.header.\x00",
+	"\x00",
+	"\xff\xfe",
+	"$inputs.\xff",
+	"'",
+	"''",
+	"'''",
+	"(",
+	"()",
+	"((((",
+	"))))",
+	"!!!!",
+	"&&",
+	"||",
+	"<",
+	">=",
+	"==",
+	"1e",
+	"1e+",
+	"1e999999999 < 2",
+	"1e999999999 == 1e-999999999",
+	"-",
+	"--1",
+	"1.",
+	".1",
+	"0x10",
+	"1_0",
+	"[0]",
+	"$url[0]",
+	"$url.",
+	"$url..a",
+	"$url[",
+	"$url[]",
+	"$url[-1]",
+	"$url[99999999999999999999]",
+	"true false",
+	"null null",
+	"$response.body[0][1][2]",
+	"$[?",
+	"$[?@",
+	"$[?(@.a ==",
+	"$..[?@..a]",
+	"$.a[?@.b ==]",
+	"[[[",
+	"(*",
+	"\\",
+	"\"",
+	strings.Repeat("(", 5000),
+	strings.Repeat("!", 5000),
+	strings.Repeat("[", 5000),
+	"{$" + strings.Repeat("a", 5000),
+	strings.Repeat("$.a", 3000),
+	"$.a[?" + strings.Repeat("(@.a || ", 500),
 }
 
 func TestMalformedNoPanic(_ *testing.T) {
@@ -47,7 +122,10 @@ func TestMalformedNoPanic(_ *testing.T) {
 				}
 			}
 			for _, typ := range []string{"", "jsonpath", "jsonpointer", "xpath"} {
-				if sel, err := ParseSelector(SelectorSpec{Context: "$response.body", Selector: s, Type: typ}, v); err == nil {
+				if sel, err := ParseSelector(
+					SelectorSpec{Context: "$response.body", Selector: s, Type: typ},
+					v,
+				); err == nil {
 					for _, sc := range scopes {
 						sel.Eval(sc)
 					}
@@ -57,7 +135,10 @@ func TestMalformedNoPanic(_ *testing.T) {
 						sel.Eval(sc)
 					}
 				}
-				if r, err := ParseReplacement(ReplacementSpec{Target: s, TargetSelectorType: typ, Value: s}, v); err == nil {
+				if r, err := ParseReplacement(
+					ReplacementSpec{Target: s, TargetSelectorType: typ, Value: s},
+					v,
+				); err == nil {
 					for _, in := range []any{payload(), nil, "s", []any{}, map[string]any{}} {
 						for _, sc := range scopes {
 							_, _ = r.Apply(in, sc)
@@ -71,8 +152,11 @@ func TestMalformedNoPanic(_ *testing.T) {
 
 func TestMalformedValues(_ *testing.T) {
 	for _, in := range []any{
-		nil, make(chan int), func() {}, map[string]any{"context": 1, "selector": 2, "type": 3},
-		map[string]any{"context": "$response.body"}, map[int]string{1: "a"}, []any{nil, nil},
+		nil, make(chan int), func() {},
+		map[string]any{"context": 1, "selector": 2, "type": 3},
+		map[string]any{"context": "$response.body"},
+		map[int]string{1: "a"},
+		[]any{nil, nil},
 		map[string]any{"context": "$response.body", "selector": "$.a", "type": "jsonpath", "extra": 1},
 	} {
 		if v, err := ParseValue(in, V11); err == nil {

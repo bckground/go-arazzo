@@ -112,7 +112,14 @@ func (m *Machine) tailCall(f *frame, s *step, id string, inputs map[string]any) 
 	m.cancel(f)
 	rep := slices.DeleteFunc(slices.Clone(f.Replaced), func(r replaced) bool { return r.Workflow == f.Workflow })
 	rep = append(rep, replaced{Workflow: f.Workflow, Inputs: f.Inputs, Steps: succeeded(f)})
-	*f = frame{Workflow: id, Inputs: in, Return: f.Return, Replaced: rep, Attempt: 1, Outputs: map[string]map[string]any{}}
+	*f = frame{
+		Workflow: id,
+		Inputs:   in,
+		Return:   f.Return,
+		Replaced: rep,
+		Attempt:  1,
+		Outputs:  map[string]map[string]any{},
+	}
 }
 
 // targetInputs checks the inputs of an action's target workflow id. If they
@@ -163,7 +170,14 @@ func (m *Machine) fail(failure Failure) {
 	case returnStep:
 		m.settle(stepResult{fail: &stepFailure{FailureSubworkflow, failureText(failure)}, sc: m.scope(p, pfl)})
 	case returnDetour:
-		m.fail(Failure{Workflow: p.Workflow, Step: pfl.steps[p.Step].id, Kind: FailureDetour, Message: "detour " + failureText(failure)})
+		m.fail(
+			Failure{
+				Workflow: p.Workflow,
+				Step:     pfl.steps[p.Step].id,
+				Kind:     FailureDetour,
+				Message:  "detour " + failureText(failure),
+			},
+		)
 	case returnDependency:
 		m.fail(Failure{Workflow: p.Workflow, Kind: FailureDependency, Message: "dependency " + failureText(failure)})
 	}

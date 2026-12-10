@@ -121,7 +121,11 @@ func (c *compiler) order(l loc, fl *flow, usesDependsOn bool) {
 		for i, s := range fl.steps {
 			for _, r := range s.refs {
 				if r > i {
-					c.fail(loc{l.workflow, s.id}, "", fmt.Errorf("references the outputs of later step %q", fl.steps[r].id))
+					c.fail(
+						loc{l.workflow, s.id},
+						"",
+						fmt.Errorf("references the outputs of later step %q", fl.steps[r].id),
+					)
 				}
 			}
 		}

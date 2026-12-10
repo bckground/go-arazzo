@@ -218,7 +218,9 @@ func TestConcurrentOrders(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, crash := range []bool{false, true} {
-				e := New(Options{Start: parallel, Execute: execOK, Next: tt.next, Crash: func(int) bool { return crash }})
+				e := New(
+					Options{Start: parallel, Execute: execOK, Next: tt.next, Crash: func(int) bool { return crash }},
+				)
 				out, err := e.Run()
 				if err != nil {
 					t.Fatal(err)

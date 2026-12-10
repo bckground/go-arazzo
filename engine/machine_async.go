@@ -187,7 +187,10 @@ func (m *Machine) join(f *frame, fl *flow, k int) {
 func (m *Machine) cancel(f *frame) {
 	for _, inf := range f.InFlight {
 		if inf.Settled == nil {
-			m.st.Pending = slices.DeleteFunc(m.st.Pending, func(e effect) bool { return e.Call != nil && e.Call.Seq == inf.Seq })
+			m.st.Pending = slices.DeleteFunc(
+				m.st.Pending,
+				func(e effect) bool { return e.Call != nil && e.Call.Seq == inf.Seq },
+			)
 		}
 	}
 	f.InFlight = nil

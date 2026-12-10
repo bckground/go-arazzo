@@ -117,7 +117,8 @@ func TestEffectFreeLoopFails(t *testing.T) {
 				t.Fatalf("outcome = %+v, %v; want a loop failure", out, ok)
 			}
 			f := *out.Failure
-			if f.Kind != engine.FailureLoop || f.Message == "" || f.Workflow != tt.want.Workflow || f.Step != tt.want.Step {
+			if f.Kind != engine.FailureLoop || f.Message == "" || f.Workflow != tt.want.Workflow ||
+				f.Step != tt.want.Step {
 				t.Errorf("failure = %+v, want %+v", f, tt.want)
 			}
 			if p := m.Pending(); len(p) != 0 {

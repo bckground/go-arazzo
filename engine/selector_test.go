@@ -27,7 +27,10 @@ func TestSelectorObjects(t *testing.T) {
 	wantPayload := map[string]any{
 		"name":  "max",
 		"owner": "ada",
-		"tags":  []any{map[string]any{"id": json.Number("1"), "label": "a"}, map[string]any{"id": json.Number("2"), "label": "good"}},
+		"tags": []any{
+			map[string]any{"id": json.Number("1"), "label": "a"},
+			map[string]any{"id": json.Number("2"), "label": "good"},
+		},
 	}
 	if calls[1].Body == nil || !reflect.DeepEqual(calls[1].Body.Payload, wantPayload) {
 		t.Errorf("payload:\n got %#v\nwant %#v", calls[1].Body, wantPayload)

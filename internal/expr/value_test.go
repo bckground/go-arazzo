@@ -38,7 +38,12 @@ func TestNormalize(t *testing.T) {
 		{"nan", math.NaN(), nil, true},
 		{"chan", make(chan int), nil, true},
 		{"func in map", map[string]any{"f": func() {}}, nil, true},
-		{"invalid utf-8", []any{"a\xffb", map[string]any{"k\xff": "v\xff"}}, []any{"a\uFFFDb", map[string]any{"k\uFFFD": "v\uFFFD"}}, false},
+		{
+			"invalid utf-8",
+			[]any{"a\xffb", map[string]any{"k\xff": "v\xff"}},
+			[]any{"a\uFFFDb", map[string]any{"k\uFFFD": "v\uFFFD"}},
+			false,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

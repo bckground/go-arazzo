@@ -214,7 +214,10 @@ func TestRunCancelledStartsNothing(t *testing.T) {
 
 func TestRunDeterminism(t *testing.T) {
 	run := func() string {
-		client := newScriptClient(reply{res: jsonResult(200, `"tok"`)}, reply{res: jsonResult(200, `[{"b": 1, "a": 2}]`)})
+		client := newScriptClient(
+			reply{res: jsonResult(200, `"tok"`)},
+			reply{res: jsonResult(200, `[{"b": 1, "a": 2}]`)},
+		)
 		if _, err := petExecutable(t, client).Run(context.Background(), petInputs); err != nil {
 			t.Fatal(err)
 		}
@@ -359,7 +362,13 @@ func TestRunConcurrentReceives(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string]any{"orderId": json.Number("7"), "shipmentId": json.Number("9")}; !reflect.DeepEqual(out, want) {
+	if want := map[string]any{
+		"orderId":    json.Number("7"),
+		"shipmentId": json.Number("9"),
+	}; !reflect.DeepEqual(
+		out,
+		want,
+	) {
 		t.Errorf("outputs = %v, want %v", out, want)
 	}
 }
@@ -389,7 +398,11 @@ func TestRunCancelsLeftEffects(t *testing.T) {
 			return engine.Result{}, errors.New("receive not cancelled")
 		}
 	})
-	if _, err := asyncExecutable(t, "cancel", engine.Clients{"orders": orders, "petstore": petstore}).Run(ctx, nil); err != nil {
+	if _, err := asyncExecutable(
+		t,
+		"cancel",
+		engine.Clients{"orders": orders, "petstore": petstore},
+	).Run(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 }

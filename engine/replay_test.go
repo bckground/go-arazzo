@@ -52,29 +52,49 @@ var scenarios = []scenario{
 	{
 		name: "pet 1.0: linear", fixture: "pet-1.0.arazzo.yaml", workflow: "loginUserAndRetrievePet", inputs: petInputs,
 		results: []engine.Result{
-			{Status: 200, ContentType: "application/json", Body: []byte(`"tok"`), Headers: map[string][]string{"X-Expires-After": {"2027-01-01"}}},
+			{
+				Status:      200,
+				ContentType: "application/json",
+				Body:        []byte(`"tok"`),
+				Headers:     map[string][]string{"X-Expires-After": {"2027-01-01"}},
+			},
 			jsonResult(200, `[{"id": 1, "name": "rex"}]`),
 		},
 		trace: []string{"loginUserAndRetrievePet/loginStep#1", "loginUserAndRetrievePet/getPetStep#1"},
 	},
 	{
-		name: "pet 1.0: criteria failure", fixture: "pet-1.0.arazzo.yaml", workflow: "loginUserAndRetrievePet", inputs: petInputs,
-		results: []engine.Result{jsonResult(401, `{}`)},
-		trace:   []string{"loginUserAndRetrievePet/loginStep#1"}, fails: engine.FailureCriteria,
+		name:     "pet 1.0: criteria failure",
+		fixture:  "pet-1.0.arazzo.yaml",
+		workflow: "loginUserAndRetrievePet",
+		inputs:   petInputs,
+		results:  []engine.Result{jsonResult(401, `{}`)},
+		trace:    []string{"loginUserAndRetrievePet/loginStep#1"},
+		fails:    engine.FailureCriteria,
 	},
 	{
-		name: "pet 1.0: call error", fixture: "pet-1.0.arazzo.yaml", workflow: "loginUserAndRetrievePet", inputs: petInputs,
-		results: []engine.Result{{Err: "connection refused"}},
-		trace:   []string{"loginUserAndRetrievePet/loginStep#1"}, fails: engine.FailureCall,
+		name:     "pet 1.0: call error",
+		fixture:  "pet-1.0.arazzo.yaml",
+		workflow: "loginUserAndRetrievePet",
+		inputs:   petInputs,
+		results:  []engine.Result{{Err: "connection refused"}},
+		trace:    []string{"loginUserAndRetrievePet/loginStep#1"},
+		fails:    engine.FailureCall,
 	},
 	{
-		name: "pet 1.1: linear, numbers beyond 2^53", fixture: "pet-1.1.arazzo.yaml", workflow: "loginUserAndBuyPet", inputs: petInputs,
+		name:     "pet 1.1: linear, numbers beyond 2^53",
+		fixture:  "pet-1.1.arazzo.yaml",
+		workflow: "loginUserAndBuyPet",
+		inputs:   petInputs,
 		results: []engine.Result{
 			jsonResult(200, `"tok"`),
 			jsonResult(200, `[{"id": 9007199254740993, "name": "rex", "status": "available", "a": 1, "b": 2, "c": 3}]`),
 			jsonResult(200, `{"id": 99}`),
 		},
-		trace: []string{"loginUserAndBuyPet/loginStep#1", "loginUserAndBuyPet/getPetStep#1", "loginUserAndBuyPet/addPetStep#1"},
+		trace: []string{
+			"loginUserAndBuyPet/loginStep#1",
+			"loginUserAndBuyPet/getPetStep#1",
+			"loginUserAndBuyPet/addPetStep#1",
+		},
 	},
 	{
 		name: "actions: success goto step", fixture: "actions.arazzo.yaml", workflow: "flow",
@@ -129,10 +149,17 @@ var scenarios = []scenario{
 		trace:   []string{"retry/a#1", "sleep 2s", "retry/a#2"}, slept: 2 * time.Second,
 	},
 	{
-		name: "retry: exhausted, then next action", fixture: "retry.arazzo.yaml", workflow: "retry",
-		results: []engine.Result{jsonResult(503, `{}`), jsonResult(503, `{}`), jsonResult(503, `{}`), jsonResult(200, `{}`)},
-		trace:   []string{"retry/a#1", "sleep 2s", "retry/a#2", "sleep 2s", "retry/a#3", "retry/fallback#1"},
-		slept:   4 * time.Second,
+		name:     "retry: exhausted, then next action",
+		fixture:  "retry.arazzo.yaml",
+		workflow: "retry",
+		results: []engine.Result{
+			jsonResult(503, `{}`),
+			jsonResult(503, `{}`),
+			jsonResult(503, `{}`),
+			jsonResult(200, `{}`),
+		},
+		trace: []string{"retry/a#1", "sleep 2s", "retry/a#2", "sleep 2s", "retry/a#3", "retry/fallback#1"},
+		slept: 4 * time.Second,
 	},
 	{
 		name: "retry: Retry-After clamped", fixture: "retry.arazzo.yaml", workflow: "retry",
@@ -143,10 +170,17 @@ var scenarios = []scenario{
 		trace: []string{"retry/a#1", "sleep 1m0s", "retry/a#2"}, slept: time.Minute,
 	},
 	{
-		name: "retry: counters per action", fixture: "retry.arazzo.yaml", workflow: "retry",
-		results: []engine.Result{jsonResult(503, `{}`), jsonResult(500, `{}`), jsonResult(503, `{}`), jsonResult(200, `{}`)},
-		trace:   []string{"retry/a#1", "sleep 2s", "retry/a#2", "retry/a#3", "sleep 2s", "retry/a#4"},
-		slept:   4 * time.Second,
+		name:     "retry: counters per action",
+		fixture:  "retry.arazzo.yaml",
+		workflow: "retry",
+		results: []engine.Result{
+			jsonResult(503, `{}`),
+			jsonResult(500, `{}`),
+			jsonResult(503, `{}`),
+			jsonResult(200, `{}`),
+		},
+		trace: []string{"retry/a#1", "sleep 2s", "retry/a#2", "retry/a#3", "sleep 2s", "retry/a#4"},
+		slept: 4 * time.Second,
 	},
 	{
 		name: "retry: step detour", fixture: "retry.arazzo.yaml", workflow: "retry",
@@ -174,11 +208,20 @@ var scenarios = []scenario{
 		trace:   []string{"retry/a#1", "auth/x#1"}, fails: engine.FailureDetour,
 	},
 	{
-		name: "actions: parameters of goto and retry targets", fixture: "action-parameters.arazzo.yaml", workflow: "flow",
+		name:     "actions: parameters of goto and retry targets",
+		fixture:  "action-parameters.arazzo.yaml",
+		workflow: "flow",
 		results: []engine.Result{
-			jsonResult(500, `{"reason": "busy"}`), jsonResult(200, `{}`), jsonResult(200, `{"token": "t1"}`), jsonResult(200, `{}`),
+			jsonResult(
+				500,
+				`{"reason": "busy"}`,
+			),
+			jsonResult(200, `{}`),
+			jsonResult(200, `{"token": "t1"}`),
+			jsonResult(200, `{}`),
 		},
-		trace: []string{"flow/a#1", "sleep 1s", "recover/r#1", "flow/a#2", "next/n#1"}, slept: time.Second,
+		trace: []string{"flow/a#1", "sleep 1s", "recover/r#1", "flow/a#2", "next/n#1"},
+		slept: time.Second,
 	},
 	{
 		name: "sub-workflows: three deep", fixture: "subworkflow.arazzo.yaml", workflow: "top",
@@ -221,12 +264,20 @@ var scenarios = []scenario{
 		trace:   []string{"setup/s#1"}, fails: engine.FailureDependency,
 	},
 	{
-		name: "step dependsOn: order and goto", fixture: "step-depends.arazzo.yaml", workflow: "ordered",
+		name:     "step dependsOn: order and goto",
+		fixture:  "step-depends.arazzo.yaml",
+		workflow: "ordered",
 		results: []engine.Result{
 			jsonResult(200, `"tok"`), jsonResult(200, `[{"name": "rex"}]`), jsonResult(202, `{}`),
 			jsonResult(200, `[{"name": "max"}]`), jsonResult(200, `{}`),
 		},
-		trace: []string{"ordered/login#1", "ordered/fetch#1", "ordered/report#1", "ordered/fetch#1", "ordered/report#1"},
+		trace: []string{
+			"ordered/login#1",
+			"ordered/fetch#1",
+			"ordered/report#1",
+			"ordered/fetch#1",
+			"ordered/report#1",
+		},
 	},
 	{
 		name: "step dependsOn: missing dependency recovered", fixture: "step-depends.arazzo.yaml", workflow: "skipped",
@@ -239,8 +290,10 @@ var scenarios = []scenario{
 		trace:   []string{"setup/s#1", "main/m#1"},
 	},
 	{
-		name: "step dependsOn: step of a workflow that has not run", fixture: "step-depends.arazzo.yaml", workflow: "orphan",
-		fails: engine.FailureDependency,
+		name:     "step dependsOn: step of a workflow that has not run",
+		fixture:  "step-depends.arazzo.yaml",
+		workflow: "orphan",
+		fails:    engine.FailureDependency,
 	},
 	{
 		name: "workflows: completed runs", fixture: "workflows.arazzo.yaml", workflow: "twice",
@@ -297,8 +350,14 @@ var scenarios = []scenario{
 		trace:   []string{"remote/r#1"},
 	},
 	{
-		name: "imports: two levels, dependencies, step dependency", fixture: "imports.arazzo.yaml", workflow: "checkout",
-		results: append(slices.Clone(importResults), jsonResult(200, `[{"rate": "r7"}]`), jsonResult(200, `{"id": "o9"}`)),
+		name:     "imports: two levels, dependencies, step dependency",
+		fixture:  "imports.arazzo.yaml",
+		workflow: "checkout",
+		results: append(
+			slices.Clone(importResults),
+			jsonResult(200, `[{"rate": "r7"}]`),
+			jsonResult(200, `{"id": "o9"}`),
+		),
 		trace: []string{
 			"setup/s#1", "billing/setup/s#1", "checkout/login#1", "billing/tax/compute/c#1", "billing/charge/order#1",
 		},
@@ -306,8 +365,16 @@ var scenarios = []scenario{
 	{
 		name: "imports: retry detour to an imported workflow", fixture: "imports.arazzo.yaml", workflow: "checkout",
 		results: []engine.Result{
-			jsonResult(200, `{}`), jsonResult(200, `{}`), jsonResult(401, `{}`), jsonResult(200, `{}`), jsonResult(200, `{}`),
-			jsonResult(200, `[{"rate": "r7"}]`), jsonResult(200, `{"id": "o9"}`),
+			jsonResult(
+				200,
+				`{}`,
+			),
+			jsonResult(200, `{}`),
+			jsonResult(401, `{}`),
+			jsonResult(200, `{}`),
+			jsonResult(200, `{}`),
+			jsonResult(200, `[{"rate": "r7"}]`),
+			jsonResult(200, `{"id": "o9"}`),
 		},
 		trace: []string{
 			"setup/s#1", "billing/setup/s#1", "checkout/login#1", "billing/setup/s#1", "checkout/login#2",
@@ -315,8 +382,15 @@ var scenarios = []scenario{
 		},
 	},
 	{
-		name: "imports: goto an imported workflow", fixture: "imports.arazzo.yaml", workflow: "checkout",
-		results: append(slices.Clone(importResults), jsonResult(200, `[{"rate": "r7"}]`), jsonResult(500, `{}`), jsonResult(200, `{}`)),
+		name:     "imports: goto an imported workflow",
+		fixture:  "imports.arazzo.yaml",
+		workflow: "checkout",
+		results: append(
+			slices.Clone(importResults),
+			jsonResult(200, `[{"rate": "r7"}]`),
+			jsonResult(500, `{}`),
+			jsonResult(200, `{}`),
+		),
 		trace: []string{
 			"setup/s#1", "billing/setup/s#1", "checkout/login#1", "billing/tax/compute/c#1", "billing/charge/order#1",
 			"billing/refund/r#1",
@@ -331,14 +405,29 @@ var scenarios = []scenario{
 		fails: engine.FailureCriteria,
 	},
 	{
-		name: "imports: bare references resolve within the imported document", fixture: "imports.arazzo.yaml", workflow: "local",
-		results: []engine.Result{jsonResult(200, `{}`), jsonResult(200, `{}`), jsonResult(200, `{}`), jsonResult(200, `{}`)},
-		trace:   []string{"billing/tax/setup/t#1", "billing/tax/entry/e#1", "billing/tax/helper/h#1", "billing/tax/finish/f#1"},
+		name:     "imports: bare references resolve within the imported document",
+		fixture:  "imports.arazzo.yaml",
+		workflow: "local",
+		results: []engine.Result{
+			jsonResult(200, `{}`),
+			jsonResult(200, `{}`),
+			jsonResult(200, `{}`),
+			jsonResult(200, `{}`),
+		},
+		trace: []string{
+			"billing/tax/setup/t#1",
+			"billing/tax/entry/e#1",
+			"billing/tax/helper/h#1",
+			"billing/tax/finish/f#1",
+		},
 	},
 	{
-		name: "imports: step dependency on an imported workflow that has not run", fixture: "imports.arazzo.yaml", workflow: "orphan",
-		results: []engine.Result{jsonResult(200, `{}`)},
-		trace:   []string{"setup/s#1"}, fails: engine.FailureDependency,
+		name:     "imports: step dependency on an imported workflow that has not run",
+		fixture:  "imports.arazzo.yaml",
+		workflow: "orphan",
+		results:  []engine.Result{jsonResult(200, `{}`)},
+		trace:    []string{"setup/s#1"},
+		fails:    engine.FailureDependency,
 	},
 	{
 		name: "invalid UTF-8 in results", workflow: "w", src: head10 + `workflows:
@@ -353,21 +442,35 @@ var scenarios = []scenario{
       header: $steps.a.outputs.header
 `,
 		results: []engine.Result{
-			{Status: 200, ContentType: "text/plain", Body: []byte("a\xffb"), Headers: map[string][]string{"X-Bad": {"c\xffd"}}},
+			{
+				Status:      200,
+				ContentType: "text/plain",
+				Body:        []byte("a\xffb"),
+				Headers:     map[string][]string{"X-Bad": {"c\xffd"}},
+			},
 			jsonResult(200, `{}`),
 		},
 		trace: []string{"w/a#1", "w/b#1"},
 	},
 	{
-		name: "async: the specification's example", fixture: "async.arazzo.yaml", workflow: "example",
-		inputs:  map[string]any{"correlationId": "c1", "productDetails": map[string]any{"productId": "p1", "quantity": 2}},
+		name:     "async: the specification's example",
+		fixture:  "async.arazzo.yaml",
+		workflow: "example",
+		inputs: map[string]any{
+			"correlationId":  "c1",
+			"productDetails": map[string]any{"productId": "p1", "quantity": 2},
+		},
 		results: []engine.Result{{}, message(`{"orderId": "o1"}`)},
 		trace:   []string{"example/placeOrder#1", "example/confirmOrder#1"},
 	},
 	{
 		name: "async: receive before send, joined by dependsOn", fixture: "async.arazzo.yaml", workflow: "early",
 		replies: map[string][]engine.Result{
-			"early/confirm#1": {message(`{"status": "ok", "orderId": 7}`)}, "early/place#1": {{}}, "early/check#1": {jsonResult(200, `{}`)},
+			"early/confirm#1": {
+				message(`{"status": "ok", "orderId": 7}`),
+			},
+			"early/place#1": {{}},
+			"early/check#1": {jsonResult(200, `{}`)},
 		},
 		trace: []string{"early/confirm#1", "early/place#1", "early/check#1"},
 	},
@@ -379,35 +482,54 @@ var scenarios = []scenario{
 	{
 		name: "async: output reference join", fixture: "async.arazzo.yaml", workflow: "refjoin",
 		replies: map[string][]engine.Result{
-			"refjoin/confirm#1": {message(`{"orderId": 7}`)}, "refjoin/ping#1": {jsonResult(200, `{}`)}, "refjoin/lookup#1": {jsonResult(200, `{}`)},
+			"refjoin/confirm#1": {
+				message(`{"orderId": 7}`),
+			},
+			"refjoin/ping#1":   {jsonResult(200, `{}`)},
+			"refjoin/lookup#1": {jsonResult(200, `{}`)},
 		},
 		trace: []string{"refjoin/confirm#1", "refjoin/ping#1", "refjoin/lookup#1"},
 	},
 	{
 		name: "async: two receives", fixture: "async.arazzo.yaml", workflow: "pair",
 		replies: map[string][]engine.Result{
-			"pair/confirm#1": {message(`{"status": "ok", "orderId": 7}`)}, "pair/ship#1": {message(`{"status": "ok", "shipmentId": 9}`)},
+			"pair/confirm#1": {
+				message(`{"status": "ok", "orderId": 7}`),
+			},
+			"pair/ship#1": {message(`{"status": "ok", "shipmentId": 9}`)},
 		},
 		trace: []string{"pair/confirm#1", "pair/ship#1"},
 	},
 	{
-		name: "async: end join failure cancels the other receive", fixture: "async.arazzo.yaml", workflow: "pair",
-		replies: map[string][]engine.Result{"pair/confirm#1": {message(`{"status": "bad"}`)}, "pair/ship#1": {message(`{"status": "bad"}`)}},
-		trace:   []string{"pair/confirm#1", "pair/ship#1"}, fails: engine.FailureCriteria,
+		name:     "async: end join failure cancels the other receive",
+		fixture:  "async.arazzo.yaml",
+		workflow: "pair",
+		replies: map[string][]engine.Result{
+			"pair/confirm#1": {message(`{"status": "bad"}`)},
+			"pair/ship#1":    {message(`{"status": "bad"}`)},
+		},
+		trace:     []string{"pair/confirm#1", "pair/ship#1"},
+		fails:     engine.FailureCriteria,
 		cancelled: map[string][]string{"[0]": {"pair/ship#1"}},
 	},
 	{
 		name: "async: join, success goto", fixture: "async.arazzo.yaml", workflow: "actions",
 		replies: map[string][]engine.Result{
-			"actions/confirm#1": {message(`{"status": "ok", "next": "alt"}`)}, "actions/ping#1": {jsonResult(200, `{}`)},
-			"actions/alt#1": {jsonResult(200, `{}`)},
+			"actions/confirm#1": {
+				message(`{"status": "ok", "next": "alt"}`),
+			},
+			"actions/ping#1": {jsonResult(200, `{}`)},
+			"actions/alt#1":  {jsonResult(200, `{}`)},
 		},
 		trace: []string{"actions/confirm#1", "actions/ping#1", "actions/alt#1"},
 	},
 	{
 		name: "async: join, success end", fixture: "async.arazzo.yaml", workflow: "actions",
 		replies: map[string][]engine.Result{
-			"actions/confirm#1": {message(`{"status": "ok", "next": "end"}`)}, "actions/ping#1": {jsonResult(200, `{}`)},
+			"actions/confirm#1": {
+				message(`{"status": "ok", "next": "end"}`),
+			},
+			"actions/ping#1": {jsonResult(200, `{}`)},
 		},
 		trace: []string{"actions/confirm#1", "actions/ping#1"},
 	},
@@ -421,20 +543,36 @@ var scenarios = []scenario{
 		trace: []string{"actions/confirm#1", "actions/ping#1", "actions/confirm#2", "actions/use#1", "actions/alt#1"},
 	},
 	{
-		name: "async: join, failure end", fixture: "async.arazzo.yaml", workflow: "actions",
-		replies: map[string][]engine.Result{"actions/confirm#1": {message(`{"status": "stop"}`)}, "actions/ping#1": {jsonResult(200, `{}`)}},
-		trace:   []string{"actions/confirm#1", "actions/ping#1"}, fails: engine.FailureCriteria,
+		name:     "async: join, failure end",
+		fixture:  "async.arazzo.yaml",
+		workflow: "actions",
+		replies: map[string][]engine.Result{
+			"actions/confirm#1": {message(`{"status": "stop"}`)},
+			"actions/ping#1":    {jsonResult(200, `{}`)},
+		},
+		trace: []string{"actions/confirm#1", "actions/ping#1"},
+		fails: engine.FailureCriteria,
 	},
 	{
-		name: "async: workflow failure cancels", fixture: "async.arazzo.yaml", workflow: "cancel",
-		replies: map[string][]engine.Result{"cancel/confirm#1": {message(`{}`)}, "cancel/ping#1": {jsonResult(500, `{}`)}},
-		trace:   []string{"cancel/confirm#1", "cancel/ping#1"}, fails: engine.FailureCriteria,
+		name:     "async: workflow failure cancels",
+		fixture:  "async.arazzo.yaml",
+		workflow: "cancel",
+		replies: map[string][]engine.Result{
+			"cancel/confirm#1": {message(`{}`)},
+			"cancel/ping#1":    {jsonResult(500, `{}`)},
+		},
+		trace:     []string{"cancel/confirm#1", "cancel/ping#1"},
+		fails:     engine.FailureCriteria,
 		cancelled: map[string][]string{"[1]": {"cancel/confirm#1"}},
 	},
 	{
 		name: "async: goto workflowId cancels", fixture: "async.arazzo.yaml", workflow: "cancel",
 		replies: map[string][]engine.Result{
-			"cancel/confirm#1": {message(`{}`)}, "cancel/ping#1": {jsonResult(200, `{"away": true}`)}, "elsewhere/e#1": {jsonResult(200, `{}`)},
+			"cancel/confirm#1": {
+				message(`{}`),
+			},
+			"cancel/ping#1": {jsonResult(200, `{"away": true}`)},
+			"elsewhere/e#1": {jsonResult(200, `{}`)},
 		},
 		trace:     []string{"cancel/confirm#1", "cancel/ping#1", "elsewhere/e#1"},
 		cancelled: map[string][]string{"[1 0]": {"cancel/confirm#1"}},
@@ -456,17 +594,34 @@ var scenarios = []scenario{
 		trace: []string{"again/confirm#1", "again/ping#1", "again/confirm#1", "again/ping#1"},
 	},
 	{
-		name: "async: inherited parameters join", fixture: "async.arazzo.yaml", workflow: "inherited",
-		replies: map[string][]engine.Result{"inherited/confirm#1": {message(`{"orderId": 5}`)}, "inherited/use#1": {jsonResult(200, `{}`)}},
-		trace:   []string{"inherited/confirm#1", "inherited/use#1"},
+		name:     "async: inherited parameters join",
+		fixture:  "async.arazzo.yaml",
+		workflow: "inherited",
+		replies: map[string][]engine.Result{
+			"inherited/confirm#1": {message(`{"orderId": 5}`)},
+			"inherited/use#1":     {jsonResult(200, `{}`)},
+		},
+		trace: []string{"inherited/confirm#1", "inherited/use#1"},
 	},
 	{
-		name: "async: retry at the end join, with Sleep and detour", fixture: "async.arazzo.yaml", workflow: "endretry",
+		name:     "async: retry at the end join, with Sleep and detour",
+		fixture:  "async.arazzo.yaml",
+		workflow: "endretry",
 		replies: map[string][]engine.Result{
-			"endretry/confirm#1": {message(`{"status": "bad"}`)}, "endretry/ping#1": {jsonResult(200, `{}`)},
-			"endretry/refresh#1": {jsonResult(200, `{}`)}, "endretry/confirm#2": {message(`{"status": "ok", "orderId": 7}`)},
+			"endretry/confirm#1": {message(`{"status": "bad"}`)},
+			"endretry/ping#1":    {jsonResult(200, `{}`)},
+			"endretry/refresh#1": {
+				jsonResult(200, `{}`),
+			},
+			"endretry/confirm#2": {message(`{"status": "ok", "orderId": 7}`)},
 		},
-		trace: []string{"endretry/confirm#1", "endretry/ping#1", "sleep 1s", "endretry/refresh#1", "endretry/confirm#2"},
+		trace: []string{
+			"endretry/confirm#1",
+			"endretry/ping#1",
+			"sleep 1s",
+			"endretry/refresh#1",
+			"endretry/confirm#2",
+		},
 		slept: time.Second,
 	},
 	{
@@ -484,7 +639,11 @@ var scenarios = []scenario{
 	{
 		name: "async: sub-workflow fails, caller fails", fixture: "async.arazzo.yaml", workflow: "outerfail",
 		replies: map[string][]engine.Result{
-			"outerfail/confirm#1": {message(`{}`)}, "innerfail/ship#1": {message(`{}`)}, "innerfail/x#1": {jsonResult(500, `{}`)},
+			"outerfail/confirm#1": {
+				message(`{}`),
+			},
+			"innerfail/ship#1": {message(`{}`)},
+			"innerfail/x#1":    {jsonResult(500, `{}`)},
 		},
 		trace: []string{"outerfail/confirm#1", "innerfail/ship#1", "innerfail/x#1"}, fails: engine.FailureSubworkflow,
 		cancelled: map[string][]string{
@@ -495,7 +654,11 @@ var scenarios = []scenario{
 	{
 		name: "async: goto leaves a receive in flight for the end join", fixture: "async.arazzo.yaml", workflow: "skip",
 		replies: map[string][]engine.Result{
-			"skip/confirm#1": {message(`{"orderId": 7}`)}, "skip/ping#1": {jsonResult(200, `{}`)}, "skip/last#1": {jsonResult(200, `{}`)},
+			"skip/confirm#1": {
+				message(`{"orderId": 7}`),
+			},
+			"skip/ping#1": {jsonResult(200, `{}`)},
+			"skip/last#1": {jsonResult(200, `{}`)},
 		},
 		trace: []string{"skip/confirm#1", "skip/ping#1", "skip/last#1"},
 	},
@@ -508,9 +671,15 @@ var scenarios = []scenario{
 		trace: []string{"adopt/confirm#1", "adopt/a#1", "adopt/a#2"},
 	},
 	{
-		name: "async: adopted receive fails the detour", fixture: "async.arazzo.yaml", workflow: "adopt",
-		replies: map[string][]engine.Result{"adopt/confirm#1": {message(`{"status": "bad"}`)}, "adopt/a#1": {jsonResult(500, `{}`)}},
-		trace:   []string{"adopt/confirm#1", "adopt/a#1"}, fails: engine.FailureDetour,
+		name:     "async: adopted receive fails the detour",
+		fixture:  "async.arazzo.yaml",
+		workflow: "adopt",
+		replies: map[string][]engine.Result{
+			"adopt/confirm#1": {message(`{"status": "bad"}`)},
+			"adopt/a#1":       {jsonResult(500, `{}`)},
+		},
+		trace: []string{"adopt/confirm#1", "adopt/a#1"},
+		fails: engine.FailureDetour,
 	},
 	{
 		name: "async: detour target joins its dependency", fixture: "async.arazzo.yaml", workflow: "detourjoin",
@@ -534,13 +703,21 @@ var scenarios = []scenario{
 		trace: []string{"rerun/first#1", "rerun/second#1", "rerun/first#2"},
 	},
 	{
-		name: "async: a join for a detour target retries, then the detour resumes", fixture: "async.arazzo.yaml", workflow: "detourrejoin",
+		name:     "async: a join for a detour target retries, then the detour resumes",
+		fixture:  "async.arazzo.yaml",
+		workflow: "detourrejoin",
 		replies: map[string][]engine.Result{
 			"detourrejoin/confirm#1": {message(`{"status": "bad"}`)}, "detourrejoin/a#1": {jsonResult(500, `{}`)},
 			"detourrejoin/confirm#2": {message(`{"status": "ok"}`)}, "detourrejoin/use#1": {jsonResult(200, `{}`)},
 			"detourrejoin/a#2": {jsonResult(200, `{}`)},
 		},
-		trace: []string{"detourrejoin/confirm#1", "detourrejoin/a#1", "detourrejoin/confirm#2", "detourrejoin/use#1", "detourrejoin/a#2"},
+		trace: []string{
+			"detourrejoin/confirm#1",
+			"detourrejoin/a#1",
+			"detourrejoin/confirm#2",
+			"detourrejoin/use#1",
+			"detourrejoin/a#2",
+		},
 	},
 	{
 		name: "loop guard: no effect", workflow: "w", src: head10 + `workflows:
@@ -778,7 +955,12 @@ func (s scenario) compile(t *testing.T) *engine.Workflow {
 // answers calls with its replies, or its results in execution order. wrap, if
 // set, wraps each started machine; next picks which in-flight effect completes.
 // It also returns how many replies each call has used.
-func (s scenario) newEngine(w *engine.Workflow, crash func(int) bool, wrap func(*engine.Machine) (replay.Machine, error), next func([]int) int) (*replay.Engine, map[string]int) {
+func (s scenario) newEngine(
+	w *engine.Workflow,
+	crash func(int) bool,
+	wrap func(*engine.Machine) (replay.Machine, error),
+	next func([]int) int,
+) (*replay.Engine, map[string]int) {
 	n, answered := 0, map[string]int{}
 	return replay.New(replay.Options{
 		Start: func() (replay.Machine, error) {

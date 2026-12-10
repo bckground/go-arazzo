@@ -22,7 +22,12 @@ type rawAction struct {
 	criteria   []crit.Criterion
 }
 
-func (c *compiler) successActions(l loc, field string, ras []*arazzo.ReusableSuccessAction, index map[string]int) []action {
+func (c *compiler) successActions(
+	l loc,
+	field string,
+	ras []*arazzo.ReusableSuccessAction,
+	index map[string]int,
+) []action {
 	return compileActions(c, l, field, ras, index, func(a *arazzo.SuccessAction) rawAction {
 		return rawAction{
 			name: a.Name, kind: actionKind(a.Type), stepID: a.StepID, workflowID: a.WorkflowID,
@@ -31,7 +36,12 @@ func (c *compiler) successActions(l loc, field string, ras []*arazzo.ReusableSuc
 	})
 }
 
-func (c *compiler) failureActions(l loc, field string, ras []*arazzo.ReusableFailureAction, index map[string]int) []action {
+func (c *compiler) failureActions(
+	l loc,
+	field string,
+	ras []*arazzo.ReusableFailureAction,
+	index map[string]int,
+) []action {
 	return compileActions(c, l, field, ras, index, func(a *arazzo.FailureAction) rawAction {
 		return rawAction{
 			name: a.Name, kind: actionKind(a.Type), stepID: a.StepID, workflowID: a.WorkflowID,

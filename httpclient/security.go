@@ -54,7 +54,10 @@ func (c *Client) resolveSecurity(ctx context.Context, alts []engine.SecurityRequ
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	return nil, fmt.Errorf("httpclient: no satisfiable security alternative; unmet schemes: %s", strings.Join(keys, ", "))
+	return nil, fmt.Errorf(
+		"httpclient: no satisfiable security alternative; unmet schemes: %s",
+		strings.Join(keys, ", "),
+	)
 }
 
 // resolveAlternative returns the keys that cannot be satisfied; error is for failures that end the call.

@@ -56,7 +56,11 @@ func encodeBody(b *engine.Body) (encodedBody, error) {
 		case []byte:
 			data = p
 		default:
-			return encodedBody{}, fmt.Errorf("httpclient: %q body must be string or bytes, got %T", b.ContentType, b.Payload)
+			return encodedBody{}, fmt.Errorf(
+				"httpclient: %q body must be string or bytes, got %T",
+				b.ContentType,
+				b.Payload,
+			)
 		}
 	}
 	return encodedBody{reader: bytes.NewReader(data), contentType: b.ContentType}, nil

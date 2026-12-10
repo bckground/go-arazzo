@@ -123,7 +123,13 @@ func (c *compiler) loaded(l loc, field, source string) *arazzo.SourceDocument {
 		return sd
 	}
 	if d := c.doc.Arazzo.SourceDescriptions.Find(source); d != nil && d.Type == arazzo.SourceDescriptionTypeAsyncAPI {
-		c.fail(l, field, unsupported(fmt.Sprintf("AsyncAPI source description %q is not loaded: missing, or not AsyncAPI 3.x", source)))
+		c.fail(
+			l,
+			field,
+			unsupported(
+				fmt.Sprintf("AsyncAPI source description %q is not loaded: missing, or not AsyncAPI 3.x", source),
+			),
+		)
 	} else {
 		c.fail(l, field, fmt.Errorf("source description %q is not loaded", source))
 	}
@@ -143,7 +149,13 @@ func (c *compiler) openapi(l loc, field, source string) (*openapi.OpenAPI, bool)
 	return nil, false
 }
 
-func (c *compiler) resolved(l loc, field, source string, doc *openapi.OpenAPI, path, method string, op *openapi.Operation) (target, bool) {
+func (c *compiler) resolved(
+	l loc,
+	field, source string,
+	doc *openapi.OpenAPI,
+	path, method string,
+	op *openapi.Operation,
+) (target, bool) {
 	t := target{source: source, kind: KindHTTP, op: Operation{ID: op.GetOperationID(), Method: method, Path: path}}
 	for mt := range op.GetRequestBody().GetObject().GetContent().Keys() {
 		t.mediaType = append(t.mediaType, mt)

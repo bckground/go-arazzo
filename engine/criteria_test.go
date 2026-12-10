@@ -21,8 +21,16 @@ func TestRegexAndJSONPathCriteria(t *testing.T) {
 		failure *engine.Failure
 	}{
 		{"both pass", ok, nil},
-		{"regex fails", badID, &engine.Failure{Workflow: "match", Step: "add", Kind: engine.FailureCriteria, Message: "^ok-"}},
-		{"jsonpath fails", noMatch, &engine.Failure{Workflow: "match", Step: "add", Kind: engine.FailureCriteria, Message: "$.items"}},
+		{
+			"regex fails",
+			badID,
+			&engine.Failure{Workflow: "match", Step: "add", Kind: engine.FailureCriteria, Message: "^ok-"},
+		},
+		{
+			"jsonpath fails",
+			noMatch,
+			&engine.Failure{Workflow: "match", Step: "add", Kind: engine.FailureCriteria, Message: "$.items"},
+		},
 	}
 	w := compile(t, loadDoc(t, "criteria.arazzo.yaml"), "match")
 	for _, tt := range tests {
@@ -48,7 +56,12 @@ func TestPayloadReplacementFailure(t *testing.T) {
 	if len(effects) != 0 {
 		t.Errorf("effects = %v, want none", trace(effects))
 	}
-	checkOutcome(t, out, nil, &engine.Failure{Workflow: "broken", Step: "add", Kind: engine.FailureCall, Message: "/missing/deep"})
+	checkOutcome(
+		t,
+		out,
+		nil,
+		&engine.Failure{Workflow: "broken", Step: "add", Kind: engine.FailureCall, Message: "/missing/deep"},
+	)
 
 	effects, out = driveEffects(t, start(t, w, map[string]any{"recover": true}), jsonResult(200, `{}`))
 	if got, want := trace(effects), []string{"broken/login#1"}; !slices.Equal(got, want) {

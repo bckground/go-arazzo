@@ -47,13 +47,23 @@ func TestActions(t *testing.T) {
 			name:    "step action overrides workflow action by name",
 			results: []engine.Result{jsonResult(200, `{}`), jsonResult(503, `{}`)},
 			trace:   []string{"flow/a#1", "flow/b#1"},
-			failure: &engine.Failure{Workflow: "flow", Step: "b", Kind: engine.FailureCriteria, Message: "$statusCode == 200"},
+			failure: &engine.Failure{
+				Workflow: "flow",
+				Step:     "b",
+				Kind:     engine.FailureCriteria,
+				Message:  "$statusCode == 200",
+			},
 		},
 		{
 			name:    "failure end",
 			results: []engine.Result{jsonResult(400, `{}`)},
 			trace:   []string{"flow/a#1"},
-			failure: &engine.Failure{Workflow: "flow", Step: "a", Kind: engine.FailureCriteria, Message: "$statusCode < 300"},
+			failure: &engine.Failure{
+				Workflow: "flow",
+				Step:     "a",
+				Kind:     engine.FailureCriteria,
+				Message:  "$statusCode < 300",
+			},
 		},
 		{
 			name:    "no matching failure action",
@@ -110,10 +120,24 @@ func TestActionParameters(t *testing.T) {
 		jsonResult(200, `{"token": "t1"}`),
 		jsonResult(200, `{}`),
 	)
-	if got, want := trace(effects), []string{"flow/a#1", "sleep 1s", "recover/r#1", "flow/a#2", "next/n#1"}; !slices.Equal(got, want) {
+	if got, want := trace(
+		effects,
+	), []string{
+		"flow/a#1",
+		"sleep 1s",
+		"recover/r#1",
+		"flow/a#2",
+		"next/n#1",
+	}; !slices.Equal(
+		got,
+		want,
+	) {
 		t.Fatalf("effects = %v, want %v", got, want)
 	}
-	wantDetour := []engine.Parameter{{Name: "code", In: "query", Value: json.Number("500")}, {Name: "reason", In: "query", Value: "busy"}}
+	wantDetour := []engine.Parameter{
+		{Name: "code", In: "query", Value: json.Number("500")},
+		{Name: "reason", In: "query", Value: "busy"},
+	}
 	if got := effects[2].(engine.Call).Parameters; !reflect.DeepEqual(got, wantDetour) {
 		t.Errorf("detour parameters = %+v, want %+v (evaluated when the action was taken)", got, wantDetour)
 	}

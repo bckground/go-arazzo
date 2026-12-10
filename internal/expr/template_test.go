@@ -33,15 +33,25 @@ func TestParseValueEval(t *testing.T) {
 		{"embed two", "{$inputs.name}-{$steps.s1.outputs.token}", V10, "Ada-tok"},
 		{"embed pointer", "{$inputs.obj#/a}-z", V11, "x-z"},
 		{"list", []any{"$inputs.name", 1}, V10, []any{"Ada", num("1")}},
-		{"map", map[string]any{"k": "{$inputs.name}!", "n": []any{"$inputs.n"}}, V10,
-			map[string]any{"k": "Ada!", "n": []any{num("3")}}},
+		{
+			"map",
+			map[string]any{"k": "{$inputs.name}!", "n": []any{"$inputs.n"}},
+			V10,
+			map[string]any{"k": "Ada!", "n": []any{num("3")}},
+		},
 		{"selector 1.1", selObj, V11, num("2")},
-		{"selector with expression type object", map[string]any{"context": "$response.body", "selector": "$.count",
-			"type": map[string]any{"type": "jsonpath", "version": "rfc9535"}}, V11, num("2")},
-		{"jsonpointer selector with expression type object", map[string]any{"context": "$response.body",
-			"selector": "/count", "type": map[string]any{"type": "jsonpointer", "version": "rfc6901"}}, V11, num("2")},
-		{"selector shape in 1.0 is a map", selObj, V10,
-			map[string]any{"context": testScope().Response.Body, "selector": "$.count", "type": "jsonpath"}},
+		{"selector with expression type object", map[string]any{
+			"context": "$response.body", "selector": "$.count",
+			"type": map[string]any{"type": "jsonpath", "version": "rfc9535"},
+		}, V11, num("2")},
+		{"jsonpointer selector with expression type object", map[string]any{
+			"context":  "$response.body",
+			"selector": "/count", "type": map[string]any{"type": "jsonpointer", "version": "rfc6901"},
+		}, V11, num("2")},
+		{
+			"selector shape in 1.0 is a map", selObj, V10,
+			map[string]any{"context": testScope().Response.Body, "selector": "$.count", "type": "jsonpath"},
+		},
 	}
 	sc := testScope()
 	sc.Inputs["html"] = "<a&b>"
@@ -95,8 +105,10 @@ func TestParseValueSelectorErrors(t *testing.T) {
 		map[string]any{"context": "$response.body", "selector": "$.a", "type": "nope"},
 		map[string]any{"context": "nope", "selector": "$.a", "type": "jsonpath"},
 		map[string]any{"context": "$response.body", "selector": "/a", "type": map[string]any{"type": "xpath", "version": "xpath-30"}},
-		map[string]any{"context": "$response.body", "selector": "$.a",
-			"type": map[string]any{"type": "jsonpath", "version": "draft-goessner-dispatch-jsonpath-00"}},
+		map[string]any{
+			"context": "$response.body", "selector": "$.a",
+			"type": map[string]any{"type": "jsonpath", "version": "draft-goessner-dispatch-jsonpath-00"},
+		},
 	} {
 		if _, err := ParseValue(in, V11); err == nil {
 			t.Errorf("%#v: want error", in)

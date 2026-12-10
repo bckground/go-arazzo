@@ -178,8 +178,10 @@ func (m *Machine) advance() {
 
 // abort fails the whole run, consulting no failure actions.
 func (m *Machine) abort(f *frame, fl *flow) {
-	failure := Failure{Workflow: f.Workflow, Kind: FailureLoop,
-		Message: fmt.Sprintf("%d transitions without an effect", maxTransitions)}
+	failure := Failure{
+		Workflow: f.Workflow, Kind: FailureLoop,
+		Message: fmt.Sprintf("%d transitions without an effect", maxTransitions),
+	}
 	if i := f.active(); f.Deps == len(fl.deps) && i < len(fl.steps) {
 		failure.Step = fl.steps[i].id
 	}

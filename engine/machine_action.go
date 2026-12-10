@@ -43,8 +43,10 @@ func (m *Machine) settle(r stepResult) {
 func (m *Machine) endDetour(f *frame, fl *flow, s *step, fail *stepFailure) {
 	f.Detour = nil
 	if fail != nil {
-		m.fail(Failure{Workflow: f.Workflow, Step: fl.steps[f.Step].id, Kind: FailureDetour,
-			Message: fmt.Sprintf("detour step %q failed (%s): %s", s.id, fail.Kind, fail.Message)})
+		m.fail(Failure{
+			Workflow: f.Workflow, Step: fl.steps[f.Step].id, Kind: FailureDetour,
+			Message: fmt.Sprintf("detour step %q failed (%s): %s", s.id, fail.Kind, fail.Message),
+		})
 	}
 }
 

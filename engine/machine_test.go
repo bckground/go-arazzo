@@ -279,7 +279,8 @@ func TestInputs(t *testing.T) {
 				return
 			}
 			var ie *engine.InputError
-			if !errors.As(err, &ie) || ie.Workflow != "loginUserAndRetrievePet" || !strings.Contains(ie.Message, tt.want) {
+			if !errors.As(err, &ie) || ie.Workflow != "loginUserAndRetrievePet" ||
+				!strings.Contains(ie.Message, tt.want) {
 				t.Errorf("Start = %v, want InputError mentioning %q", err, tt.want)
 			}
 		})

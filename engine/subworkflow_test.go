@@ -37,7 +37,12 @@ func TestSubworkflow(t *testing.T) {
 			inputs:  map[string]any{"name": "ada"},
 			results: []engine.Result{jsonResult(500, `{}`), jsonResult(500, `{}`)},
 			trace:   []string{"bottom/greet#1", "bottom/greet#1"},
-			failure: &engine.Failure{Workflow: "top", Step: "callMiddle", Kind: engine.FailureSubworkflow, Message: "bottom"},
+			failure: &engine.Failure{
+				Workflow: "top",
+				Step:     "callMiddle",
+				Kind:     engine.FailureSubworkflow,
+				Message:  "bottom",
+			},
 		},
 		{
 			name:    "criteria read the sub-workflow outputs",

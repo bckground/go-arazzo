@@ -338,7 +338,13 @@ workflows:
 				t.Errorf("errors.Is(ErrUnsupported) = %v, want %v", got, tt.unsupported)
 			}
 			if tt.finding != (engine.Finding{}) && !hasFinding(ce, tt.finding) {
-				t.Errorf("no finding at %s/%s/%s in %+v", tt.finding.Workflow, tt.finding.Step, tt.finding.Field, ce.Findings)
+				t.Errorf(
+					"no finding at %s/%s/%s in %+v",
+					tt.finding.Workflow,
+					tt.finding.Step,
+					tt.finding.Field,
+					ce.Findings,
+				)
 			}
 		})
 	}
@@ -479,9 +485,24 @@ func TestOperationResolution(t *testing.T) {
 		name, target, params string
 		want                 engine.Operation
 	}{
-		{"bare operationId", "operationId: getPetById", "[{name: petId, in: path, value: 1}]", engine.Operation{ID: "getPetById", Method: "GET", Path: "/pet/{petId}"}},
-		{"qualified operationId", "operationId: $sourceDescriptions.petstore.addPet", "[]", engine.Operation{ID: "addPet", Method: "POST", Path: "/pet"}},
-		{"operationPath", `operationPath: '{$sourceDescriptions.petstore.url}#/paths/~1pet/put'`, "[]", engine.Operation{ID: "updatePet", Method: "PUT", Path: "/pet"}},
+		{
+			"bare operationId",
+			"operationId: getPetById",
+			"[{name: petId, in: path, value: 1}]",
+			engine.Operation{ID: "getPetById", Method: "GET", Path: "/pet/{petId}"},
+		},
+		{
+			"qualified operationId",
+			"operationId: $sourceDescriptions.petstore.addPet",
+			"[]",
+			engine.Operation{ID: "addPet", Method: "POST", Path: "/pet"},
+		},
+		{
+			"operationPath",
+			`operationPath: '{$sourceDescriptions.petstore.url}#/paths/~1pet/put'`,
+			"[]",
+			engine.Operation{ID: "updatePet", Method: "PUT", Path: "/pet"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -585,15 +606,47 @@ func TestCompileYAMLAliases(t *testing.T) {
 		want     string          // substring of the error
 	}{
 		{"cycle in a payload", unvalidatedDoc, "w", payload("&x {name: *x}"), &engine.Finding{}, "root document: line"},
-		{"cycle in an inputs schema", unvalidatedDoc, "w", inputs("&s {type: object, x-loop: *s}"), &engine.Finding{}, "enclosing"},
-		{"document expansion", unvalidatedDoc, "w", inputs("{type: object, x-bomb: " + bomb(10, 8) + "}"), &engine.Finding{}, "1000000"},
-		{"cycle in an import", billing, "checkout", inputs("&s {type: object, x-loop: *s}"), &engine.Finding{}, `imported document "billing"`},
-		{"payload expansion", unvalidatedDoc, "w", payload(bomb(10, 5)),
-			&engine.Finding{Workflow: "w", Step: "a", Field: "requestBody.payload"}, "100000"},
-		{"inputs expansion", unvalidatedDoc, "w", inputs("{type: object, x-bomb: " + bomb(10, 5) + "}"),
-			&engine.Finding{Workflow: "w", Field: "inputs"}, "100000"},
+		{
+			"cycle in an inputs schema",
+			unvalidatedDoc,
+			"w",
+			inputs("&s {type: object, x-loop: *s}"),
+			&engine.Finding{},
+			"enclosing",
+		},
+		{
+			"document expansion",
+			unvalidatedDoc,
+			"w",
+			inputs("{type: object, x-bomb: " + bomb(10, 8) + "}"),
+			&engine.Finding{},
+			"1000000",
+		},
+		{
+			"cycle in an import",
+			billing,
+			"checkout",
+			inputs("&s {type: object, x-loop: *s}"),
+			&engine.Finding{},
+			`imported document "billing"`,
+		},
+		{
+			"payload expansion", unvalidatedDoc, "w", payload(bomb(10, 5)),
+			&engine.Finding{Workflow: "w", Step: "a", Field: "requestBody.payload"}, "100000",
+		},
+		{
+			"inputs expansion", unvalidatedDoc, "w", inputs("{type: object, x-bomb: " + bomb(10, 5) + "}"),
+			&engine.Finding{Workflow: "w", Field: "inputs"}, "100000",
+		},
 		{"payload reuse", unvalidatedDoc, "w", payload("{a: &n {k: 1}, b: *n, c: [*n, *n]}"), nil, ""},
-		{"inputs reuse", unvalidatedDoc, "w", inputs("{type: object, properties: {a: &str {type: string}, b: *str}}"), nil, ""},
+		{
+			"inputs reuse",
+			unvalidatedDoc,
+			"w",
+			inputs("{type: object, properties: {a: &str {type: string}, b: *str}}"),
+			nil,
+			"",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -646,7 +699,9 @@ func TestCompileNodeBudget(t *testing.T) {
 		// 9^5 nodes: under the document and per-value caps.
 		{"inherited bomb", doc([]string{"{name: p, in: query, value: " + bomb(9, 5) + "}"}, 600), true},
 		{"many small inherited parameters", doc([]string{
-			"{name: a, in: query, value: {x: [1, 2, 3]}}", "{name: b, in: header, value: v}", "{name: c, in: query, value: [x, y]}",
+			"{name: a, in: query, value: {x: [1, 2, 3]}}",
+			"{name: b, in: header, value: v}",
+			"{name: c, in: query, value: [x, y]}",
 		}, 300), false},
 	}
 	for _, tt := range tests {

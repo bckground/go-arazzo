@@ -49,8 +49,12 @@ func TestAsyncAPICalls(t *testing.T) {
         requestBody:
           payload: {item: $inputs.item}`,
 			want: engine.Call{
-				Kind: engine.KindSend, Operation: engine.Operation{Channel: "shipments"},
-				Body: &engine.Body{ContentType: "application/vnd.shipment+json", Payload: map[string]any{"item": "book"}},
+				Kind:      engine.KindSend,
+				Operation: engine.Operation{Channel: "shipments"},
+				Body: &engine.Body{
+					ContentType: "application/vnd.shipment+json",
+					Payload:     map[string]any{"item": "book"},
+				},
 			},
 		},
 		{

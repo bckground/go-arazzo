@@ -39,14 +39,29 @@ func TestImports(t *testing.T) {
 		failure  *engine.Failure
 	}{
 		{
-			name: "across two levels", workflow: "checkout",
-			results: append(slices.Clone(importResults), jsonResult(200, `[{"rate": "r7"}]`), jsonResult(200, `{"id": "o9"}`)),
-			calls:   slices.Concat(deps, charge),
-			outputs: map[string]any{"receipt": "o9", "who": "./petstore.openapi.yaml", "billingWho": "./store.openapi.yaml"},
+			name:     "across two levels",
+			workflow: "checkout",
+			results: append(
+				slices.Clone(importResults),
+				jsonResult(200, `[{"rate": "r7"}]`),
+				jsonResult(200, `{"id": "o9"}`),
+			),
+			calls: slices.Concat(deps, charge),
+			outputs: map[string]any{
+				"receipt":    "o9",
+				"who":        "./petstore.openapi.yaml",
+				"billingWho": "./store.openapi.yaml",
+			},
 		},
 		{
-			name: "imported failure, goto an imported workflow", workflow: "checkout",
-			results: append(slices.Clone(importResults), jsonResult(200, `[{"rate": "r7"}]`), jsonResult(500, `{}`), jsonResult(200, `{}`)),
+			name:     "imported failure, goto an imported workflow",
+			workflow: "checkout",
+			results: append(
+				slices.Clone(importResults),
+				jsonResult(200, `[{"rate": "r7"}]`),
+				jsonResult(500, `{}`),
+				jsonResult(200, `{}`),
+			),
 			calls:   slices.Concat(deps, charge, []call{refund}),
 			outputs: map[string]any{"refunded": json.Number("200")},
 		},
@@ -301,7 +316,13 @@ workflows:
 				t.Errorf("err = %q, want it to contain %q", err, tt.want)
 			}
 			if tt.finding != (engine.Finding{}) && !hasFinding(ce, tt.finding) {
-				t.Errorf("no finding at %s/%s/%s in %+v", tt.finding.Workflow, tt.finding.Step, tt.finding.Field, ce.Findings)
+				t.Errorf(
+					"no finding at %s/%s/%s in %+v",
+					tt.finding.Workflow,
+					tt.finding.Step,
+					tt.finding.Field,
+					ce.Findings,
+				)
 			}
 		})
 	}
@@ -363,7 +384,15 @@ func TestImportCycle(t *testing.T) {
 func TestCompileCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := engine.Compile(ctx, loadDoc(t, "imports.arazzo.yaml"), "checkout", testConfig); !errors.Is(err, context.Canceled) {
+	if _, err := engine.Compile(
+		ctx,
+		loadDoc(t, "imports.arazzo.yaml"),
+		"checkout",
+		testConfig,
+	); !errors.Is(
+		err,
+		context.Canceled,
+	) {
 		t.Errorf("err = %v, want context.Canceled", err)
 	}
 }
@@ -407,7 +436,14 @@ func TestFingerprintCoversImports(t *testing.T) {
 	b := snapshot(t, start(t, compile(t, writeDocs(t, "imports.arazzo.yaml", files), "checkout"), nil))
 	restore(t, compile(t, writeDocs(t, "imports.arazzo.yaml", files), "checkout"), b)
 	files["tax.arazzo.yaml"] = strings.Replace(files["tax.arazzo.yaml"], "value: sold", "value: pending", 1)
-	if _, err := compile(t, writeDocs(t, "imports.arazzo.yaml", files), "checkout").Restore(b); !errors.Is(err, engine.ErrSnapshotMismatch) {
+	if _, err := compile(
+		t,
+		writeDocs(t, "imports.arazzo.yaml", files),
+		"checkout",
+	).Restore(b); !errors.Is(
+		err,
+		engine.ErrSnapshotMismatch,
+	) {
 		t.Errorf("Restore after editing a nested import = %v, want ErrSnapshotMismatch", err)
 	}
 }
