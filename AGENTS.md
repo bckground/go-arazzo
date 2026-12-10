@@ -7,7 +7,7 @@ This file provides guidance to coding agents when working with code in this repo
 Run Go through mise, which pins the toolchain: `mise exec -- go …`. Tasks are in `mise.toml`.
 
 ```sh
-mise run test                                             # go test -race ./...  (engine takes ~50 s)
+mise run test                                             # go test -race ./...  (engine takes ~20 s)
 mise exec -- go test -race -run 'TestReplay/<scenario name>' ./engine   # one replay scenario
 mise exec -- go test -race -run TestRetryDelay ./engine   # one test
 mise run lint

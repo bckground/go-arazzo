@@ -592,7 +592,7 @@ func TestReplay(t *testing.T) {
 // index of the effect that completes among those in flight, by Seq.
 func (s scenario) completionOrders(t *testing.T) [][]int {
 	t.Helper()
-	w := s.compile(t)
+	w := s.compiled(t, 0)
 	var orders [][]int
 	todo := [][]int{nil}
 	for len(todo) > 0 {
@@ -633,7 +633,7 @@ func pick(order []int) func([]int) int {
 // replayOrder applies every assertion to the scenario run in one completion
 // order. It returns the effects cancelled, as rendered by trace.
 func (s scenario) replayOrder(t *testing.T, order []int) []string {
-	w := s.compile(t)
+	w := s.compiled(t, 0)
 	checker := &staleChecker{}
 	e, answered := s.newEngine(w, nil, checker.wrap, pick(order))
 	began := time.Now()
@@ -667,7 +667,7 @@ func (s scenario) replayOrder(t *testing.T, order []int) []string {
 	t.Run("fresh runs emit identical effects", func(t *testing.T) {
 		first := commandsJSON(t, hist)
 		for i := range 10 {
-			again, _ := s.newEngine(s.compile(t), nil, nil, pick(order))
+			again, _ := s.newEngine(s.compiled(t, 1+i), nil, nil, pick(order))
 			if _, err := again.Run(); err != nil {
 				t.Fatalf("run %d: %v", i, err)
 			}
@@ -700,7 +700,7 @@ func (s scenario) replayOrder(t *testing.T, order []int) []string {
 	})
 
 	t.Run("snapshot and restore at every event", func(t *testing.T) {
-		into := s.compile(t) // as if restoring in another process
+		into := s.compiled(t, 1) // as if restoring in another process
 		answers := 0
 		for _, ev := range hist {
 			if ev.Kind == replay.Completed {
@@ -748,6 +748,22 @@ func count(labels []string, label string) int {
 		}
 	}
 	return n
+}
+
+// workflows holds separately compiled copies of the scenarios' workflows, by
+// document and workflow ID.
+var workflows = map[string][]*engine.Workflow{}
+
+// compiled returns copy i of the scenario's workflow. Each copy is loaded and
+// compiled on its own, once: scenarios and completion orders share them,
+// since loading and compiling dominate the suite's run time.
+func (s scenario) compiled(t *testing.T, i int) *engine.Workflow {
+	t.Helper()
+	key := s.fixture + "\x00" + s.src + "\x00" + s.workflow
+	for len(workflows[key]) <= i {
+		workflows[key] = append(workflows[key], s.compile(t))
+	}
+	return workflows[key][i]
 }
 
 func (s scenario) compile(t *testing.T) *engine.Workflow {
