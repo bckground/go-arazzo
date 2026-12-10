@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 	"strings"
 	"sync"
@@ -72,6 +73,16 @@ func TestRunInputError(t *testing.T) {
 	}
 	if n := len(client.recorded()); n != 0 {
 		t.Errorf("%d calls made", n)
+	}
+}
+
+func TestStartRejectsInvalidNumber(t *testing.T) {
+	w := compile(t, loadDoc(t, "pet-1.0.arazzo.yaml"), "loginUserAndRetrievePet")
+	inputs := maps.Clone(petInputs)
+	inputs["extra"] = json.Number("abc")
+	var ie *engine.InputError
+	if _, err := w.Start(inputs); !errors.As(err, &ie) {
+		t.Errorf("Start = %v, want *InputError", err)
 	}
 }
 

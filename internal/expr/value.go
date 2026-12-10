@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"mime"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -24,10 +26,18 @@ const (
 // ErrUnsupported marks features the package does not implement.
 var ErrUnsupported = errors.New("unsupported")
 
-// Normalize converts any Go value into the value model (numbers become json.Number).
+var jsonNumberRe = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
+
+// Normalize converts any Go value into the value model (numbers become
+// json.Number). A json.Number that is not a JSON number is an error.
 func Normalize(v any) (any, error) {
 	switch x := v.(type) {
-	case nil, bool, json.Number:
+	case nil, bool:
+		return x, nil
+	case json.Number:
+		if !jsonNumberRe.MatchString(string(x)) {
+			return nil, fmt.Errorf("json.Number %q is not a JSON number", string(x))
+		}
 		return x, nil
 	case string:
 		return validUTF8(x), nil
