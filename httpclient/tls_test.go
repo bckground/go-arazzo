@@ -113,6 +113,7 @@ func newMTLSServerAuth(t *testing.T, auth tls.ClientAuthType, trusted ...testCer
 
 func mtlsCall() engine.Call {
 	return engine.Call{
+		Kind:      engine.KindHTTP,
 		Operation: engine.Operation{Method: "get", Path: "/"},
 		Security:  []engine.SecurityRequirement{{{Key: "mtls", Type: "mutualTLS"}}},
 	}
@@ -285,7 +286,7 @@ func TestMutualTLSConnectionsStayApart(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := func(key string) engine.Call {
-		cl := engine.Call{Operation: engine.Operation{Method: "get", Path: "/"}}
+		cl := engine.Call{Kind: engine.KindHTTP, Operation: engine.Operation{Method: "get", Path: "/"}}
 		if key != "" {
 			cl.Security = []engine.SecurityRequirement{{{Key: key, Type: "mutualTLS"}}}
 		}
@@ -371,6 +372,7 @@ func TestTwoMutualTLSSchemesInOneAlternative(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := engine.Call{
+		Kind:      engine.KindHTTP,
 		Operation: engine.Operation{Method: "get", Path: "/"},
 		Security: []engine.SecurityRequirement{
 			{{Key: "m1", Type: "mutualTLS"}, {Key: "m2", Type: "mutualTLS"}},

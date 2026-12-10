@@ -79,6 +79,7 @@ func TestSecuritySchemes(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = c.Do(context.Background(), engine.Call{
+				Kind:      engine.KindHTTP,
 				Operation: engine.Operation{Method: "get", Path: "/"},
 				Security:  []engine.SecurityRequirement{{tt.scheme}},
 			})
@@ -143,6 +144,7 @@ func TestSecurityAlternatives(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = c.Do(context.Background(), engine.Call{
+				Kind:      engine.KindHTTP,
 				Operation: engine.Operation{Method: "get", Path: "/"},
 				Security:  tt.alts,
 			})
@@ -184,6 +186,7 @@ func TestSecurityWithoutSecretsFunc(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = c.Do(context.Background(), engine.Call{
+		Kind:      engine.KindHTTP,
 		Operation: engine.Operation{Method: "get", Path: "/"},
 		Security:  []engine.SecurityRequirement{{{Key: "k", Type: "oauth2"}}},
 	})
@@ -236,6 +239,7 @@ func TestStepParameterWinsOverSecurity(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = c.Do(context.Background(), engine.Call{
+				Kind:       engine.KindHTTP,
 				Operation:  engine.Operation{Method: "get", Path: "/"},
 				Parameters: []engine.Parameter{tt.param},
 				Security:   []engine.SecurityRequirement{{tt.scheme}},
@@ -256,6 +260,7 @@ func TestAPIKeyCookieIsVerbatim(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = c.Do(context.Background(), engine.Call{
+		Kind:      engine.KindHTTP,
 		Operation: engine.Operation{Method: "get", Path: "/"},
 		Security:  []engine.SecurityRequirement{{{Key: "k", Type: "apiKey", In: "cookie", Name: "sid"}}},
 	})
@@ -274,6 +279,7 @@ func TestCookieHeaderParameterWins(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = c.Do(context.Background(), engine.Call{
+		Kind:      engine.KindHTTP,
 		Operation: engine.Operation{Method: "get", Path: "/"},
 		Parameters: []engine.Parameter{
 			{Name: "cookie", In: "header", Value: "mine=1"},
@@ -305,6 +311,7 @@ func TestQuerystringAndAPIKeyQuery(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, err = c.Do(context.Background(), engine.Call{
+				Kind:       engine.KindHTTP,
 				Operation:  engine.Operation{Method: "get", Path: "/"},
 				Parameters: []engine.Parameter{{Name: "qs", In: "querystring", Value: tt.qs}},
 				Security:   []engine.SecurityRequirement{{{Key: "k", Type: "apiKey", In: "query", Name: "key"}}},
@@ -327,6 +334,7 @@ func TestSecretsAreRedacted(t *testing.T) {
 		t.Fatal(err)
 	}
 	call := engine.Call{
+		Kind:       engine.KindHTTP,
 		Operation:  engine.Operation{Method: "get", Path: "/p"},
 		Parameters: []engine.Parameter{{Name: "q", In: "query", Value: "visible"}},
 		Security:   []engine.SecurityRequirement{{scheme}},
@@ -406,6 +414,7 @@ func TestRedirects(t *testing.T) {
 				t.Fatal(err)
 			}
 			res, err := c.Do(context.Background(), engine.Call{
+				Kind:      engine.KindHTTP,
 				Operation: engine.Operation{Method: "get", Path: "/start"},
 				Security:  tt.security,
 			})

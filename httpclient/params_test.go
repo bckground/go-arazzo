@@ -85,6 +85,7 @@ func TestParameters(t *testing.T) {
 				t.Fatal(err)
 			}
 			call := engine.Call{
+				Kind:       engine.KindHTTP,
 				Operation:  engine.Operation{Method: "GET", Path: "/p/{id}"},
 				Parameters: []engine.Parameter{{Name: names[tt.in], In: tt.in, Value: tt.value}},
 			}
@@ -121,6 +122,7 @@ func TestOperationParameterOverridesPathLevel(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = c.Do(context.Background(), engine.Call{
+		Kind:       engine.KindHTTP,
 		Operation:  engine.Operation{Method: "get", Path: "/p/{id}"},
 		Parameters: []engine.Parameter{{Name: "id", In: "path", Value: "1"}, {Name: "q", In: "query", Value: arr}},
 	})
@@ -140,6 +142,7 @@ func TestQuerystringAndMissingPathParameter(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = c.Do(context.Background(), engine.Call{
+		Kind:       engine.KindHTTP,
 		Operation:  engine.Operation{Method: "get", Path: "/s"},
 		Parameters: []engine.Parameter{{Name: "qs", In: "querystring", Value: "a=1&b=%2F"}},
 	})
@@ -149,7 +152,7 @@ func TestQuerystringAndMissingPathParameter(t *testing.T) {
 	if req, _ := rec.last(t); req.URL.RawQuery != "a=1&b=%2F" {
 		t.Fatalf("query = %q", req.URL.RawQuery)
 	}
-	_, err = c.Do(context.Background(), engine.Call{Operation: engine.Operation{Method: "get", Path: "/s/{id}"}})
+	_, err = c.Do(context.Background(), engine.Call{Kind: engine.KindHTTP, Operation: engine.Operation{Method: "get", Path: "/s/{id}"}})
 	if err == nil {
 		t.Fatal("want error for missing path parameter")
 	}

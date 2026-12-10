@@ -59,7 +59,7 @@ func TestDoResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := c.Do(context.Background(), engine.Call{Operation: engine.Operation{Method: "get", Path: "/things"}})
+	res, err := c.Do(context.Background(), engine.Call{Kind: engine.KindHTTP, Operation: engine.Operation{Method: "get", Path: "/things"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,6 +73,25 @@ func TestDoResult(t *testing.T) {
 	}
 }
 
+func TestDoRejectsNonHTTPKinds(t *testing.T) {
+	for _, kind := range []engine.CallKind{engine.KindSend, engine.KindReceive, ""} {
+		t.Run(string(kind), func(t *testing.T) {
+			srv, rec := newServer(t)
+			c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL))
+			if err != nil {
+				t.Fatal(err)
+			}
+			call := engine.Call{Kind: kind, Operation: engine.Operation{Channel: "orders"}}
+			if _, err := c.Do(context.Background(), call); err == nil || !strings.Contains(err.Error(), "kind") {
+				t.Fatalf("err = %v, want a kind error", err)
+			}
+			if rec.count() != 0 {
+				t.Fatal("request was sent")
+			}
+		})
+	}
+}
+
 func TestDoTransportError(t *testing.T) {
 	srv, _ := newServer(t)
 	c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL))
@@ -81,7 +100,7 @@ func TestDoTransportError(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := c.Do(ctx, engine.Call{Operation: engine.Operation{Method: "get", Path: "/"}}); err == nil {
+	if _, err := c.Do(ctx, engine.Call{Kind: engine.KindHTTP, Operation: engine.Operation{Method: "get", Path: "/"}}); err == nil {
 		t.Fatal("want error")
 	}
 }
@@ -117,7 +136,7 @@ func TestBody(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			call := engine.Call{Operation: engine.Operation{Method: "post", Path: "/"}, Body: tt.body}
+			call := engine.Call{Kind: engine.KindHTTP, Operation: engine.Operation{Method: "post", Path: "/"}, Body: tt.body}
 			if tt.headerParam != "" {
 				call.Parameters = []engine.Parameter{{Name: "Content-Type", In: "header", Value: tt.headerParam}}
 			}

@@ -126,8 +126,11 @@ func declaresMutualTLS(doc *openapi.OpenAPI) bool {
 	return false
 }
 
-// Do performs call.
+// Do performs call, which must be of kind engine.KindHTTP.
 func (c *Client) Do(ctx context.Context, call engine.Call) (engine.Result, error) {
+	if call.Kind != engine.KindHTTP {
+		return engine.Result{}, fmt.Errorf("httpclient: call kind %q, want %q", call.Kind, engine.KindHTTP)
+	}
 	req, err := c.buildRequest(ctx, call)
 	if err != nil {
 		return engine.Result{}, err
