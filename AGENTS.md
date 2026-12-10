@@ -73,8 +73,8 @@ rulings there.
 - Shared helpers: `loadDoc`, `inlineDoc`, `compile`, `drive`, `trace` (`engine/helpers_test.go`) and
   `newScriptClient`, `jsonResult` (`engine/testclient_test.go`).
 - `e2e_test.go` wires real files, the compiler and `httpclient` against an `httptest.Server`.
-- A test that waits on a timer runs `Run` inside `synctest.Test`, compiling outside the bubble, and asserts exact
-  elapsed time.
+- A test that waits on a timer runs inside `synctest.Test` and asserts exact elapsed time. HTTP servers come from
+  `httptest.NewTestServer`, whose in-memory network works there.
 
 ## Conventions
 

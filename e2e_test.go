@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/bckground/go-arazzo/engine"
@@ -36,7 +37,7 @@ type api struct {
 func newAPI(t *testing.T) *api {
 	t.Helper()
 	a := &api{counts: map[string]int{}}
-	a.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	a.Server = httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.Method + " " + r.URL.Path
 		a.mu.Lock()
 		a.counts[key]++
@@ -85,7 +86,6 @@ func newAPI(t *testing.T) *api {
 			fail("unexpected request")
 		}
 	}))
-	t.Cleanup(a.Close)
 	return a
 }
 
@@ -114,9 +114,10 @@ func workflow(t *testing.T, a *api, maxRetryDelay time.Duration) (*engine.Workfl
 	if err != nil {
 		t.Fatal(err)
 	}
+	hc := a.Client() // sets a.URL
 	client, err := httpclient.New(sources.Get("adoptions").OpenAPI,
 		httpclient.ClientOptions.BaseURL(a.URL),
-		httpclient.ClientOptions.HTTPClient(a.Client()),
+		httpclient.ClientOptions.HTTPClient(hc),
 		httpclient.ClientOptions.Secrets(func(_ context.Context, key string) (string, error) {
 			if key != "api_key" {
 				return "", httpclient.ErrSecretNotFound
@@ -178,50 +179,52 @@ func noSecret(t *testing.T, v any) {
 }
 
 func TestEndToEndRun(t *testing.T) {
-	a := newAPI(t)
-	w, clients := workflow(t, a, 50*time.Millisecond)
-	rec := &recorder{Client: clients["adoptions"]}
-	exec, err := w.Bind(engine.Clients{"adoptions": rec})
-	if err != nil {
-		t.Fatal(err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		a := newAPI(t)
+		w, clients := workflow(t, a, 50*time.Millisecond)
+		rec := &recorder{Client: clients["adoptions"]}
+		exec, err := w.Bind(engine.Clients{"adoptions": rec})
+		if err != nil {
+			t.Fatal(err)
+		}
 
-	start := time.Now()
-	out, err := exec.Run(context.Background(), inputs)
-	elapsed := time.Since(start)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(out, wantOutputs) {
-		t.Errorf("outputs = %#v, want %#v", out, wantOutputs)
-	}
-	if !reflect.DeepEqual(a.counts, wantCounts()) {
-		t.Errorf("requests = %v, want %v", a.counts, wantCounts())
-	}
-	// Retry-After: 1 is clamped to 50ms.
-	if elapsed < 50*time.Millisecond || elapsed > 500*time.Millisecond {
-		t.Errorf("elapsed %v, want clamped retry delay of 50ms", elapsed)
-	}
-	if rec.calls != 4 {
-		t.Errorf("calls = %d, want 4", rec.calls)
-	}
-	noSecret(t, rec.seen)
-	for _, v := range rec.seen {
-		if r, ok := v.(engine.Result); ok {
-			noSecretRaw(t, r)
+		start := time.Now()
+		out, err := exec.Run(context.Background(), inputs)
+		elapsed := time.Since(start)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	noSecret(t, out)
-	for _, v := range rec.seen {
-		c, ok := v.(engine.Call)
-		if !ok {
-			continue
+		if !reflect.DeepEqual(out, wantOutputs) {
+			t.Errorf("outputs = %#v, want %#v", out, wantOutputs)
 		}
-		want := []engine.SecurityRequirement{{{Key: "api_key", Type: "apiKey", In: "header", Name: "X-API-Key"}}}
-		if !reflect.DeepEqual(c.Security, want) {
-			t.Errorf("call %d security = %+v, want %+v", c.Seq, c.Security, want)
+		if !reflect.DeepEqual(a.counts, wantCounts()) {
+			t.Errorf("requests = %v, want %v", a.counts, wantCounts())
 		}
-	}
+		// Retry-After: 1 is clamped to 50ms.
+		if elapsed != 50*time.Millisecond {
+			t.Errorf("elapsed %v, want clamped retry delay of 50ms", elapsed)
+		}
+		if rec.calls != 4 {
+			t.Errorf("calls = %d, want 4", rec.calls)
+		}
+		noSecret(t, rec.seen)
+		for _, v := range rec.seen {
+			if r, ok := v.(engine.Result); ok {
+				noSecretRaw(t, r)
+			}
+		}
+		noSecret(t, out)
+		for _, v := range rec.seen {
+			c, ok := v.(engine.Call)
+			if !ok {
+				continue
+			}
+			want := []engine.SecurityRequirement{{{Key: "api_key", Type: "apiKey", In: "header", Name: "X-API-Key"}}}
+			if !reflect.DeepEqual(c.Security, want) {
+				t.Errorf("call %d security = %+v, want %+v", c.Seq, c.Security, want)
+			}
+		}
+	})
 }
 
 func TestEndToEndReplay(t *testing.T) {
