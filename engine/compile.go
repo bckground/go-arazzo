@@ -15,7 +15,8 @@ import (
 )
 
 // Compile analyses the named workflow of doc.Arazzo and every workflow it can
-// reach. The result is immutable and safe for concurrent use.
+// reach. The result is immutable and safe for concurrent use. Compile may
+// return ctx's error.
 func Compile(ctx context.Context, doc Document, workflowID string, cfg Config) (*Workflow, error) {
 	if cfg.MaxRetryDelay <= 0 {
 		return nil, &ConfigError{Field: "MaxRetryDelay", Message: "must be greater than zero"}

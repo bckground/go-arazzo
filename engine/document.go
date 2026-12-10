@@ -20,6 +20,8 @@ type Document struct {
 
 // Config tunes compilation and execution.
 type Config struct {
+	// MaxRetryDelay caps the wait before any retry, from retryAfter or a
+	// Retry-After header. Required: must be positive.
 	MaxRetryDelay time.Duration `json:"maxRetryDelay"`
 }
 

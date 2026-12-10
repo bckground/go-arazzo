@@ -1,4 +1,16 @@
 // Package httpclient performs engine calls over HTTP against an OpenAPI described API.
+//
+// Security schemes are applied from Call.Security with secrets looked up per
+// call by scheme name; see SecretFunc. Mutual-TLS certificates come only from
+// SecretFunc or CertificateFunc, never from the *http.Client, its transport or
+// the system.
+//
+// When a security scheme was applied, a redirect to another origin (scheme,
+// host or port) is not followed: the redirect response is the result. Other
+// redirects follow the *http.Client's policy.
+//
+// A step's Cookie header parameter replaces its cookie parameters and any
+// apiKey cookie.
 package httpclient
 
 import (
@@ -19,10 +31,21 @@ import (
 // ErrSecretNotFound is returned by a SecretFunc or CertificateFunc that has no value for a key.
 var ErrSecretNotFound = errors.New("secret not found")
 
-// SecretFunc returns the secret stored under a security scheme name.
+// SecretFunc returns the secret stored under key, a security scheme name. By
+// scheme type the secret is:
+//
+//   - apiKey: the key;
+//   - http basic: user:password, split at the first colon;
+//   - http bearer, oauth2, openIdConnect: the token;
+//   - mutualTLS, without a CertificateFunc: one PEM text holding the
+//     certificate chain, leaf first, and its unencrypted private key.
+//
+// It returns ErrSecretNotFound when key has no secret.
 type SecretFunc func(ctx context.Context, key string) (string, error)
 
-// CertificateFunc returns the client certificate for a mutualTLS scheme name.
+// CertificateFunc returns the client certificate for key, a mutualTLS scheme
+// name. When set, it alone serves every mutualTLS scheme. It returns
+// ErrSecretNotFound when key has no certificate.
 type CertificateFunc func(ctx context.Context, key string) (*tls.Certificate, error)
 
 type options struct {

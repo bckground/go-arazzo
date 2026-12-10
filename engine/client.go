@@ -1,4 +1,3 @@
-// Package engine executes Arazzo workflows as a deterministic state machine.
 package engine
 
 import (
