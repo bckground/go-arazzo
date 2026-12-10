@@ -96,7 +96,7 @@ func (c *compiler) step(workflowID string, s *arazzo.Step, inherited []rawParam,
 		}
 		if s.Timeout != nil {
 			st.timeout = time.Duration(math.MaxInt64) // saturated
-			if *s.Timeout <= int(math.MaxInt64/time.Millisecond) {
+			if int64(*s.Timeout) <= int64(math.MaxInt64/time.Millisecond) {
 				st.timeout = time.Duration(*s.Timeout) * time.Millisecond
 			}
 		}
