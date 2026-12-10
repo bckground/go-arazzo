@@ -54,8 +54,9 @@ func (o clientOptionBaseURLImpl) String() string {
 	return fmt.Sprintf("%s: %+v", name, value)
 }
 
-/*BaseURL overrides the document's servers.
- */
+/*
+BaseURL overrides the document's servers.
+*/
 func (clientOptionNamespace) BaseURL(o string) ClientOption {
 	return clientOptionBaseURLImpl{
 		o: o,
@@ -79,8 +80,9 @@ func (o clientOptionHTTPClientImpl) String() string {
 	return fmt.Sprintf("%s: %+v", name, value)
 }
 
-/*HTTPClient sets the underlying HTTP client.
- */
+/*
+HTTPClient sets the underlying HTTP client.
+*/
 func (clientOptionNamespace) HTTPClient(o *http.Client) ClientOption {
 	return clientOptionHTTPClientImpl{
 		o: o,
@@ -104,8 +106,9 @@ func (o clientOptionSecretsImpl) String() string {
 	return fmt.Sprintf("%s: %+v", name, value)
 }
 
-/*Secrets sets the secret lookup.
- */
+/*
+Secrets sets the secret lookup.
+*/
 func (clientOptionNamespace) Secrets(o SecretFunc) ClientOption {
 	return clientOptionSecretsImpl{
 		o: o,
@@ -129,8 +132,9 @@ func (o clientOptionCertificatesImpl) String() string {
 	return fmt.Sprintf("%s: %+v", name, value)
 }
 
-/*Certificates sets the client certificate lookup for mutualTLS schemes.
- */
+/*
+Certificates sets the client certificate lookup for mutualTLS schemes.
+*/
 func (clientOptionNamespace) Certificates(o CertificateFunc) ClientOption {
 	return clientOptionCertificatesImpl{
 		o: o,

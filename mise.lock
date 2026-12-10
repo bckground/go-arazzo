@@ -36,9 +36,9 @@ checksum = "sha256:178ab98950ac69ab25069307dc6ade79f3816e414cce95b4da166a115cde1
 url = "https://dl.google.com/go/go1.27.4.windows-amd64.zip"
 
 [[tools."go:github.com/bckground/go-options"]]
-version = "0.0.3"
+version = "0.0.4"
 backend = "go:github.com/bckground/go-options"
-specifiers = ["0.0.3"]
+specifiers = ["0.0.4"]
 
 [[tools.golangci-lint]]
 version = "2.15.0"
