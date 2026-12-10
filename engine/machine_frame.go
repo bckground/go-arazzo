@@ -21,7 +21,7 @@ type frame struct {
 	Workflow string                    `json:"workflow"`
 	Inputs   map[string]any            `json:"inputs"`
 	Return   returnKind                `json:"return,omitempty"`
-	Replaced []replaced                `json:"replaced,omitempty"` // workflows this frame replaced by tail call, in order
+	Replaced []replaced                `json:"replaced,omitempty"` // workflows this frame replaced by tail call: the latest run of each, in order
 	Deps     int                       `json:"deps"`               // dependencies handled so far
 	Step     int                       `json:"step"`               // index of the current step
 	Attempt  int                       `json:"attempt"`            // attempt of the current step activation
@@ -110,7 +110,8 @@ func (m *Machine) tailCall(f *frame, s *step, id string, inputs map[string]any) 
 		return
 	}
 	m.cancel(f)
-	rep := append(slices.Clone(f.Replaced), replaced{Workflow: f.Workflow, Inputs: f.Inputs, Steps: succeeded(f)})
+	rep := slices.DeleteFunc(slices.Clone(f.Replaced), func(r replaced) bool { return r.Workflow == f.Workflow })
+	rep = append(rep, replaced{Workflow: f.Workflow, Inputs: f.Inputs, Steps: succeeded(f)})
 	*f = frame{Workflow: id, Inputs: in, Return: f.Return, Replaced: rep, Attempt: 1, Outputs: map[string]map[string]any{}}
 }
 

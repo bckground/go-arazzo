@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -107,6 +108,56 @@ func TestTailCallRecordsReplacedWorkflows(t *testing.T) {
 		t.Errorf("effects = %v, want %v", got, want)
 	}
 	checkOutcome(t, out, map[string]any{"body": "e", "chainBody": "e", "chainIn": json.Number("1"), "echoIn": nil}, nil)
+}
+
+// TestTailCallLoopKeepsLatestReplaced: a goto loop keeps one replaced entry
+// per workflow, the latest, so state stays bounded.
+func TestTailCallLoopKeepsLatestReplaced(t *testing.T) {
+	doc := inlineDoc(t, head11+`workflows:
+  - workflowId: w
+    inputs: {type: object, properties: {n: {type: string}}}
+    steps:
+      - stepId: a
+        operationId: loginUser
+        onSuccess:
+          - name: poll
+            type: goto
+            workflowId: v
+            parameters: [{name: n, value: $response.body#/n}]
+            criteria: [{condition: $statusCode == 202}]
+  - workflowId: v
+    inputs: {type: object, properties: {n: {type: string}}}
+    steps:
+      - stepId: b
+        operationId: loginUser
+        onSuccess:
+          - {name: back, type: goto, workflowId: w, parameters: [{name: n, value: $response.body#/n}]}
+`)
+	m := start(t, compile(t, doc, "w"), nil)
+	for i, status := range []int{202, 200, 202, 200} {
+		if err := m.Deliver(i+1, jsonResult(status, fmt.Sprintf(`{"n": "%d"}`, i+1))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var s struct {
+		Frames []struct {
+			Workflow string `json:"workflow"`
+			Replaced []struct {
+				Workflow string         `json:"workflow"`
+				Inputs   map[string]any `json:"inputs"`
+			} `json:"replaced"`
+		} `json:"frames"`
+	}
+	if err := json.Unmarshal(snapshot(t, m), &s); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range s.Frames[0].Replaced {
+		got = append(got, fmt.Sprintf("%s(%v)", r.Workflow, r.Inputs["n"]))
+	}
+	if want := []string{"w(2)", "v(3)"}; s.Frames[0].Workflow != "w" || !slices.Equal(got, want) {
+		t.Errorf("frame %s replaced %v, want w replaced %v", s.Frames[0].Workflow, got, want)
+	}
 }
 
 func TestDependenciesOfEnteredTargets(t *testing.T) {

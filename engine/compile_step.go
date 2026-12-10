@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -94,7 +95,10 @@ func (c *compiler) step(workflowID string, s *arazzo.Step, inherited []rawParam,
 			st.correlation = v
 		}
 		if s.Timeout != nil {
-			st.timeout = time.Duration(*s.Timeout) * time.Millisecond
+			st.timeout = time.Duration(math.MaxInt64) // saturated
+			if *s.Timeout <= int(math.MaxInt64/time.Millisecond) {
+				st.timeout = time.Duration(*s.Timeout) * time.Millisecond
+			}
 		}
 		st.params = c.params(l, own, inherited)
 		if rb := s.RequestBody; rb != nil {

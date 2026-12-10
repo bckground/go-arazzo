@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -627,6 +628,30 @@ func TestCompileYAMLAliasValues(t *testing.T) {
 	var ie *engine.InputError
 	if _, err := w.Start(map[string]any{"b": json.Number("1")}); !errors.As(err, &ie) {
 		t.Errorf("Start with non-string b = %v, want *InputError", err)
+	}
+}
+
+func TestStepTimeout(t *testing.T) {
+	tests := []struct {
+		ms   string
+		want time.Duration
+	}{
+		{"100", 100 * time.Millisecond},
+		{"9223372036854", 9223372036854 * time.Millisecond},
+		{"9223372036855", math.MaxInt64},
+		{"9223372036854775807", math.MaxInt64},
+	}
+	for _, tt := range tests {
+		t.Run(tt.ms, func(t *testing.T) {
+			doc := inlineDoc(t, head11+`workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, operationId: loginUser, timeout: `+tt.ms+`}
+`)
+			if got := firstCall(t, compile(t, doc, "w"), nil).Timeout; got != tt.want {
+				t.Errorf("timeout = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
