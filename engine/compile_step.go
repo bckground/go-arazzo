@@ -79,7 +79,12 @@ func (c *compiler) step(workflowID string, s *arazzo.Step, inherited []rawParam,
 		t, ok := c.target(l, s)
 		if ok {
 			st.source, st.kind, st.op, st.security = c.qualify(t.source), t.kind, t.op, t.security
-			c.use(st.source, t.kind, t.security)
+			if prev, used := c.sources[st.source]; used && prev.u != c.unit {
+				c.fail(l, "", fmt.Errorf("client key %q is used by two source descriptions", st.source))
+			} else {
+				c.sources[st.source] = named{c.unit, t.source}
+				c.use(st.source, t.kind, t.security)
+			}
 		}
 		if s.CorrelationID != nil {
 			v, err := c.value(s.CorrelationID)

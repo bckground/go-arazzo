@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bckground/go-arazzo/engine"
 )
@@ -250,6 +251,44 @@ func TestImportErrors(t *testing.T) {
 			want:    `"lib/v"`,
 			finding: engine.Finding{Workflow: "w", Field: "dependsOn[1]"},
 		},
+		{
+			name: "same client key", workflow: "w",
+			doc: func(t *testing.T) engine.Document {
+				return writeDocs(t, "main.arazzo.yaml", map[string]string{
+					"main.arazzo.yaml": `arazzo: 1.1.0
+info: {title: t, version: "1"}
+sourceDescriptions:
+  - {name: lib/petstore, url: ./petstore.openapi.yaml, type: openapi}
+  - {name: lib, url: ./lib.arazzo.yaml, type: arazzo}
+workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, workflowId: $sourceDescriptions.lib.v}
+      - {stepId: b, operationId: loginUser}
+`,
+					"lib.arazzo.yaml": head10 + `workflows:
+  - workflowId: v
+    steps:
+      - {stepId: c, operationId: loginUser}
+`,
+				})
+			},
+			want:    `"lib/petstore"`,
+			finding: engine.Finding{Workflow: "lib/v", Step: "c"},
+		},
+		{
+			name: "workflow of a source description that is not arazzo", workflow: "w",
+			doc: func(t *testing.T) engine.Document {
+				return inlineDoc(t, head11+`  - {name: gone, url: ./missing.openapi.yaml, type: openapi}
+workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, workflowId: $sourceDescriptions.gone.v}
+`)
+			},
+			want:    "not an arazzo source description",
+			finding: engine.Finding{Workflow: "w", Step: "a", Field: "workflowId"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -265,6 +304,67 @@ func TestImportErrors(t *testing.T) {
 				t.Errorf("no finding at %s/%s/%s in %+v", tt.finding.Workflow, tt.finding.Step, tt.finding.Field, ce.Findings)
 			}
 		})
+	}
+}
+
+// cyclicImports loads two documents that import each other and whose
+// workflows reference each other, sharing one Imports map each, as a loader
+// memoising by URL would.
+func cyclicImports(t *testing.T) engine.Document {
+	t.Helper()
+	a := writeDocs(t, "a.arazzo.yaml", map[string]string{
+		"a.arazzo.yaml": head11 + `  - {name: b, url: ./b.arazzo.yaml, type: arazzo}
+workflows:
+  - workflowId: w
+    steps:
+      - stepId: s
+        operationId: loginUser
+        onSuccess:
+          - {name: away, type: goto, workflowId: $sourceDescriptions.b.v}
+`,
+		"b.arazzo.yaml": head11 + `  - {name: a, url: ./a.arazzo.yaml, type: arazzo}
+workflows:
+  - workflowId: v
+    steps:
+      - stepId: s
+        operationId: loginUser
+        onSuccess:
+          - {name: back, type: goto, workflowId: $sourceDescriptions.a.w}
+`,
+	})
+	b := a.Imports["b"]
+	b.Imports = map[string]engine.Document{"a": a}
+	a.Imports["b"] = b
+	return a
+}
+
+func TestImportCycle(t *testing.T) {
+	doc := cyclicImports(t)
+	done := make(chan error, 1)
+	go func() {
+		_, err := engine.Compile(context.Background(), doc, "w", testConfig)
+		done <- err
+	}()
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Compile did not return")
+	}
+	var ce *engine.CompileError
+	if !errors.As(err, &ce) || !strings.Contains(err.Error(), "import cycle: b -> a") {
+		t.Fatalf("err = %v, want an import cycle finding", err)
+	}
+	if want := (engine.Finding{Workflow: "b/v", Step: "s", Field: "onSuccess[0].workflowId"}); !hasFinding(ce, want) {
+		t.Errorf("no finding at b/v/s/onSuccess[0].workflowId in %+v", ce.Findings)
+	}
+}
+
+func TestCompileCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := engine.Compile(ctx, loadDoc(t, "imports.arazzo.yaml"), "checkout", testConfig); !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want context.Canceled", err)
 	}
 }
 

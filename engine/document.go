@@ -13,6 +13,8 @@ type Document struct {
 	// Imports holds one Document per arazzo source description whose workflows
 	// a reachable workflow references, by source description name. The library
 	// loads one level only, so the caller loads imported documents' sources.
+	// Along referenced paths the tree must be acyclic: referencing a document
+	// that already imports the referencing one is an import cycle.
 	Imports map[string]Document
 }
 
