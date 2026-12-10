@@ -1,0 +1,37 @@
+---
+name: "🐞 Bug Report"
+description: "Tell us about something that's not working the way we (probably) intend."
+Type: "Bug"
+labels: []
+body:
+  - type: "input"
+    id: "version"
+    validations:
+      required: true
+    attributes:
+      label: "What go-arazzo version are you using?"
+      placeholder: "v0."
+  - type: "textarea"
+    id: "repro"
+    validations:
+      required: true
+    attributes:
+      label: "Steps to Reproduce"
+      description: "How can we see what you're seeing? Specific is terrific."
+      placeholder: |-
+        1. foo
+        2. bar
+        3. baz
+  - type: "textarea"
+    id: "expected"
+    validations:
+      required: true
+    attributes:
+      label: "Expected Result"
+  - type: "textarea"
+    id: "actual"
+    validations:
+      required: true
+    attributes:
+      label: "Actual Result"
+      description: "Logs? Screenshots? Yes, please."

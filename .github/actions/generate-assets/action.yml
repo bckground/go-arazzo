@@ -1,0 +1,19 @@
+---
+name: "generate assets"
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Generate code/assets"
+      shell: "bash"
+      run: |
+        mise run generate
+
+    - name: "Fail if generated code/assets differ"
+      shell: "bash"
+      run: |
+        if [ $(git status --porcelain | wc -l) -ne "0" ]; then
+          echo "Error: The working directory isn't clean. The following files have changes:"
+          git status --porcelain && git diff HEAD
+          exit 1
+        fi

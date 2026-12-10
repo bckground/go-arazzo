@@ -1,0 +1,84 @@
+---
+name: "test"
+
+on:
+  workflow_call:
+    secrets:
+      OVH_GHA_CACHE_ENDPOINT:
+        required: true
+      OVH_GHA_CACHE_USER_SECRET:
+        required: true
+      OVH_GHA_CACHE_BUCKET_NAME:
+        required: true
+  workflow_dispatch:
+
+env:
+  S3_CREDENTIALS: >-
+    ${{ format('{{"endpoint": "{0}", "access_key": "{1}", "secret_key": "{2}", "bucket_name": "{3}"}}',
+        secrets.OVH_GHA_CACHE_ENDPOINT, vars.OVH_GHA_CACHE_USER_SECRET_ID, secrets.OVH_GHA_CACHE_USER_SECRET, secrets.OVH_GHA_CACHE_BUCKET_NAME) }}
+
+jobs:
+  files-changed:
+    name: "detect what files changed"
+    runs-on: "blacksmith-2vcpu-ubuntu-2404-arm"
+    timeout-minutes: 3
+    permissions:
+      contents: "read"
+      pull-requests: "read"
+    outputs:
+      application: ${{ steps.changes.outputs.application }}
+    steps:
+      - uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+
+      - uses: "dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d" # v4.0.3
+        id: "changes"
+        with:
+          filters: ".github/file-filters.yml"
+
+  all:
+    name: "all@blacksmith-8vcpu-arm"
+    needs: "files-changed"
+    if: ${{ needs.files-changed.outputs.application == 'true' }}
+    runs-on: "blacksmith-8vcpu-ubuntu-2404-arm"
+    timeout-minutes: 25
+    permissions:
+      checks: "write"
+      contents: "read"
+      packages: "read"
+      attestations: "read"
+    steps:
+      - uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+
+      - uses: "bckground/actions/setup-mise@main"
+        with:
+          mise-envs: "ci"
+          cache-backend: "github"
+          s3-credentials: ${{ env.S3_CREDENTIALS }}
+
+      - id: "go-restore-caches"
+        uses: "bckground/actions/cache-go/restore@main"
+        with:
+          mod-cache-name: "default"
+          cache-backend: "github"
+          s3-credentials: ${{ env.S3_CREDENTIALS }}
+
+      - name: "Download all go dependencies"
+        run: |
+          go mod download
+
+      - uses: "./.github/actions/generate-assets"
+
+      - name: "Run all tests"
+        run: |
+          mise run test
+
+      - name: "Build for 32-bit"
+        run: |
+          GOARCH=386 go build ./...
+
+      - if: ${{ (github.ref_name == github.event.repository.default_branch || steps.go-restore-caches.outputs.exact-mod-cache-hit == 'false') && (success() || failure()) }}
+        uses: "bckground/actions/cache-go/save@main"
+        with:
+          mod-cache-name: "default"
+          cache-backend: "github"
+          s3-credentials: ${{ env.S3_CREDENTIALS }}

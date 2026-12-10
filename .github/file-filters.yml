@@ -1,0 +1,11 @@
+# This is used by the action https://github.com/dorny/paths-filter
+
+application:
+  - "**/*"
+  - "!.github/**"
+  - "!.claude/**"
+
+go:
+  - "!.github/**" # autofix.ci refuses to touch the `.github` directory.
+  - "added|modified: '**/*.go'"
+  - ".golangci-format.yml"

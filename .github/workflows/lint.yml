@@ -1,0 +1,144 @@
+---
+name: "lint"
+
+on:
+  workflow_call:
+    secrets:
+      OVH_GHA_CACHE_ENDPOINT:
+        required: true
+      OVH_GHA_CACHE_USER_SECRET:
+        required: true
+      OVH_GHA_CACHE_BUCKET_NAME:
+        required: true
+  workflow_dispatch:
+
+env:
+  S3_CREDENTIALS: >-
+    ${{ format('{{"endpoint": "{0}", "access_key": "{1}", "secret_key": "{2}", "bucket_name": "{3}"}}',
+        secrets.OVH_GHA_CACHE_ENDPOINT, vars.OVH_GHA_CACHE_USER_SECRET_ID, secrets.OVH_GHA_CACHE_USER_SECRET, secrets.OVH_GHA_CACHE_BUCKET_NAME) }}
+
+jobs:
+  files-changed:
+    name: "detect what files changed"
+    runs-on: "blacksmith-2vcpu-ubuntu-2404-arm"
+    timeout-minutes: 3
+    permissions:
+      contents: "read"
+      pull-requests: "read"
+    outputs:
+      application: ${{ steps.changes.outputs.application }}
+    steps:
+      - uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+
+      - uses: "dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d" # v4.0.3
+        id: "changes"
+        with:
+          filters: ".github/file-filters.yml"
+
+  golangci-lint:
+    name: "golangci-lint"
+    needs: "files-changed"
+    if: ${{ needs.files-changed.outputs.application == 'true' }}
+    runs-on: "blacksmith-8vcpu-ubuntu-2404-arm"
+    timeout-minutes: 15
+    permissions:
+      checks: "write"
+      contents: "read"
+      pull-requests: "write"
+    steps:
+      - uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+
+      - uses: "bckground/actions/setup-mise@main"
+        with:
+          mise-envs: "ci"
+          cache-backend: "github"
+          s3-credentials: ${{ env.S3_CREDENTIALS }}
+
+      - id: "go-restore-caches"
+        uses: "bckground/actions/cache-go/restore@main"
+        with:
+          mod-cache-name: "default"
+          cache-backend: "github"
+          s3-credentials: ${{ env.S3_CREDENTIALS }}
+
+      - name: "Resolve the golangci-lint cache directory and dependency hash"
+        run: |
+          echo "GOLANGCI_LINT_CACHE=${RUNNER_TEMP}/golangci-lint-cache" | tee -a "$GITHUB_ENV"
+          echo "GO_DEPS_HASH=${{ hashFiles('go.mod', 'go.sum') }}" | tee -a "$GITHUB_ENV"
+
+      # Any go.mod change invalidates the whole golangci-lint cache, and the
+      # restore takes the newest prefix match from any branch. Naming the cache
+      # after the dependency files keeps branches from restoring each other's
+      # useless caches.
+      - id: "golangci-lint-restore-cache"
+        uses: "bckground/actions/cache-directory/restore@main"
+        with:
+          path: "${{ env.GOLANGCI_LINT_CACHE }}"
+          name: "golangci-lint-${{ env.GO_DEPS_HASH }}"
+
+      - name: "Run golangci-lint"
+        id: "golangci-lint"
+        continue-on-error: true
+        env:
+          REVIEWDOG_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          golangci-lint run \
+            --fix \
+            --show-stats=false \
+            --output.text.print-issued-lines=false \
+            --output.text.colors=false \
+            | tee "${RUNNER_TEMP}/golangci-lint.txt" \
+            | reviewdog \
+              -f=golangci-lint \
+              -name='reviewdog / golangci-lint' \
+              -filter-mode=nofilter \
+              -fail-level=error \
+              -reporter=${{ github.event_name == 'pull_request' && 'github-pr-review' || 'github-check' }}
+
+      # reviewdog can only comment on lines the pull request touches, and
+      # annotates the rest onto the check run, where they are easy to miss.
+      # The job summary shows every finding without leaving the run page.
+      - name: "Report golangci-lint findings"
+        if: success() || failure()
+        run: |
+          file="${RUNNER_TEMP}/golangci-lint.txt"
+          [ -s "$file" ] || exit 0
+          printf '```\n' >> "$GITHUB_STEP_SUMMARY"
+          tee -a "$GITHUB_STEP_SUMMARY" < "$file"
+          printf '```\n' >> "$GITHUB_STEP_SUMMARY"
+
+      - if: >-
+          ${{ (success() || failure())
+              && (github.ref_name == github.event.repository.default_branch
+                  || (github.event_name == 'pull_request'
+                      && steps.golangci-lint-restore-cache.outputs.cache-match == 'none')) }}
+        uses: "bckground/actions/cache-directory/save@main"
+        with:
+          path: "${{ env.GOLANGCI_LINT_CACHE }}"
+          name: "golangci-lint-${{ env.GO_DEPS_HASH }}"
+
+      - if: ${{ (github.ref_name == github.event.repository.default_branch || steps.go-restore-caches.outputs.exact-mod-cache-hit == 'false') && (success() || failure()) }}
+        uses: "bckground/actions/cache-go/save@main"
+        with:
+          mod-cache-name: "default"
+          cache-backend: "github"
+          s3-credentials: ${{ env.S3_CREDENTIALS }}
+
+      - name: "Create suggestions with reviewdog (golangci-lint)"
+        if: github.event_name == 'pull_request'
+        env:
+          REVIEWDOG_GITHUB_API_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git diff | reviewdog \
+            -name=golangci-lint \
+            -f=diff \
+            -f.diff.strip=1 \
+            -reporter=github-pr-review \
+            -filter-mode=diff_context \
+            -fail-level=none
+
+      - name: "Fail job if golangci-lint failed"
+        if: steps.golangci-lint.outcome == 'failure'
+        run: |
+          exit 1

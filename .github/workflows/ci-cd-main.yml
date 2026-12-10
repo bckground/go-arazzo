@@ -1,0 +1,29 @@
+---
+name: "CI-CD - main"
+
+on:
+  push:
+    branches:
+      - "main"
+
+jobs:
+  lint:
+    if: ${{ github.actor != 'autofix-ci[bot]' }}
+    permissions:
+      checks: "write"
+      contents: "read"
+      pull-requests: "write"
+    uses: "./.github/workflows/lint.yml"
+    secrets: "inherit"
+
+  test:
+    permissions:
+      checks: "write"
+      contents: "read"
+      packages: "read"
+      attestations: "read"
+      pull-requests: "read"
+    uses: "./.github/workflows/test.yml"
+    needs:
+      - "lint"
+    secrets: "inherit"

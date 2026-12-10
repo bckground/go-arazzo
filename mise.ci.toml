@@ -1,0 +1,2 @@
+[tools]
+"go:github.com/reviewdog/reviewdog/cmd/reviewdog" = "0.21.0"
