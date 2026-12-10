@@ -49,23 +49,34 @@ func scanAliases(root *yaml.Node) error {
 	return walk(root)
 }
 
-// maxValueNodes caps the nodes converted for one value, counting an alias's
-// nodes each time it is expanded.
-const maxValueNodes = 100_000
+// Converted nodes are capped per value and per Compile call, counting an
+// alias's nodes each time it is expanded and a node each time it is converted.
+const (
+	maxValueNodes   = 100_000
+	maxCompileNodes = 1_000_000
+)
 
-// nodeValue converts a YAML node into the JSON data model. Number literals
-// that are valid JSON keep their exact text. An alias to an enclosing node,
-// or more than maxValueNodes nodes, is an error.
-func nodeValue(n *yaml.Node) (any, error) {
-	return (&converter{open: map[*yaml.Node]bool{}}).value(n)
+// errNodeBudget: a Compile call converted more than maxCompileNodes nodes.
+var errNodeBudget = fmt.Errorf("YAML values exceed %d converted nodes in total", maxCompileNodes)
+
+// nodeValue converts a YAML node into the JSON data model, adding its nodes to
+// total. Number literals that are valid JSON keep their exact text. An alias
+// to an enclosing node, more than maxValueNodes nodes, or total exceeding
+// maxCompileNodes is an error.
+func nodeValue(n *yaml.Node, total *int) (any, error) {
+	return (&converter{total: total, open: map[*yaml.Node]bool{}}).value(n)
 }
 
 type converter struct {
 	nodes int
+	total *int
 	open  map[*yaml.Node]bool // nodes being converted
 }
 
 func (c *converter) value(n *yaml.Node) (any, error) {
+	if *c.total++; *c.total > maxCompileNodes {
+		return nil, errNodeBudget
+	}
 	if c.nodes++; c.nodes > maxValueNodes {
 		return nil, fmt.Errorf("line %d: value exceeds %d YAML nodes", n.Line, maxValueNodes)
 	}

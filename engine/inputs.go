@@ -21,14 +21,14 @@ var pointerEscaper = strings.NewReplacer("~", "~0", "/", "~1")
 // compileSchema compiles a workflow's inputs schema. References resolve
 // against the document, so `#/components/inputs/<name>` works; external
 // references are refused.
-func compileSchema(inputs, components *yaml.Node) (*jsonschema.Schema, error) {
-	schema, err := nodeValue(inputs)
+func compileSchema(inputs, components *yaml.Node, total *int) (*jsonschema.Schema, error) {
+	schema, err := nodeValue(inputs, total)
 	if err != nil {
 		return nil, err
 	}
 	res := map[string]any{"inputs": schema}
 	if components != nil {
-		comps, err := nodeValue(components)
+		comps, err := nodeValue(components, total)
 		if err != nil {
 			return nil, err
 		}

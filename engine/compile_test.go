@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -539,12 +540,12 @@ workflows:
 	}
 }
 
-// bomb is a flow mapping whose last entry expands to 10^levels nodes through nested aliases.
-func bomb(levels int) string {
-	parts := []string{"l0: &l0 [" + strings.Repeat("x, ", 9) + "x]"}
+// bomb is a flow mapping whose last entry expands to width^levels nodes through nested aliases.
+func bomb(width, levels int) string {
+	parts := []string{"l0: &l0 [" + strings.Repeat("x, ", width-1) + "x]"}
 	for i := 1; i < levels; i++ {
 		ref := fmt.Sprintf("*l%d", i-1)
-		parts = append(parts, fmt.Sprintf("l%d: &l%d [%s%s]", i, i, strings.Repeat(ref+", ", 9), ref))
+		parts = append(parts, fmt.Sprintf("l%d: &l%d [%s%s]", i, i, strings.Repeat(ref+", ", width-1), ref))
 	}
 	return "{" + strings.Join(parts, ", ") + "}"
 }
@@ -585,11 +586,11 @@ func TestCompileYAMLAliases(t *testing.T) {
 	}{
 		{"cycle in a payload", unvalidatedDoc, "w", payload("&x {name: *x}"), &engine.Finding{}, "root document: line"},
 		{"cycle in an inputs schema", unvalidatedDoc, "w", inputs("&s {type: object, x-loop: *s}"), &engine.Finding{}, "enclosing"},
-		{"document expansion", unvalidatedDoc, "w", inputs("{type: object, x-bomb: " + bomb(8) + "}"), &engine.Finding{}, "1000000"},
+		{"document expansion", unvalidatedDoc, "w", inputs("{type: object, x-bomb: " + bomb(10, 8) + "}"), &engine.Finding{}, "1000000"},
 		{"cycle in an import", billing, "checkout", inputs("&s {type: object, x-loop: *s}"), &engine.Finding{}, `imported document "billing"`},
-		{"payload expansion", unvalidatedDoc, "w", payload(bomb(5)),
+		{"payload expansion", unvalidatedDoc, "w", payload(bomb(10, 5)),
 			&engine.Finding{Workflow: "w", Step: "a", Field: "requestBody.payload"}, "100000"},
-		{"inputs expansion", unvalidatedDoc, "w", inputs("{type: object, x-bomb: " + bomb(5) + "}"),
+		{"inputs expansion", unvalidatedDoc, "w", inputs("{type: object, x-bomb: " + bomb(10, 5) + "}"),
 			&engine.Finding{Workflow: "w", Field: "inputs"}, "100000"},
 		{"payload reuse", unvalidatedDoc, "w", payload("{a: &n {k: 1}, b: *n, c: [*n, *n]}"), nil, ""},
 		{"inputs reuse", unvalidatedDoc, "w", inputs("{type: object, properties: {a: &str {type: string}, b: *str}}"), nil, ""},
@@ -617,6 +618,71 @@ func TestCompileYAMLAliases(t *testing.T) {
 			var ce *engine.CompileError
 			if !errors.As(err, &ce) || !hasFinding(ce, *tt.finding) || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want finding at %+v mentioning %q", err, *tt.finding, tt.want)
+			}
+		})
+	}
+}
+
+// TestCompileNodeBudget: a value reused by many steps is converted for each,
+// within one budget per Compile call.
+func TestCompileNodeBudget(t *testing.T) {
+	doc := func(params []string, steps int) string {
+		var b strings.Builder
+		b.WriteString(head10 + "workflows:\n  - workflowId: w\n    parameters:\n")
+		for _, p := range params {
+			b.WriteString("      - " + p + "\n")
+		}
+		b.WriteString("    steps:\n")
+		for i := range steps {
+			fmt.Fprintf(&b, "      - {stepId: s%d, operationId: loginUser}\n", i)
+		}
+		return b.String()
+	}
+	tests := []struct {
+		name string
+		src  string
+		fail bool
+	}{
+		// 9^5 nodes: under the document and per-value caps.
+		{"inherited bomb", doc([]string{"{name: p, in: query, value: " + bomb(9, 5) + "}"}, 600), true},
+		{"many small inherited parameters", doc([]string{
+			"{name: a, in: query, value: {x: [1, 2, 3]}}", "{name: b, in: header, value: v}", "{name: c, in: query, value: [x, y]}",
+		}, 300), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := inlineDoc(t, tt.src)
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			begin := time.Now()
+			done := make(chan error, 1)
+			go func() {
+				_, err := engine.Compile(context.Background(), d, "w", testConfig)
+				done <- err
+			}()
+			var err error
+			select {
+			case err = <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("Compile did not return within 10s")
+			}
+			elapsed := time.Since(begin)
+			runtime.ReadMemStats(&after)
+			if !tt.fail {
+				if err != nil {
+					t.Fatalf("Compile: %v", err)
+				}
+				return
+			}
+			var ce *engine.CompileError
+			if !errors.As(err, &ce) || len(ce.Findings) != 1 || !strings.Contains(err.Error(), "1000000") {
+				t.Fatalf("err = %v, want one finding on the node budget", err)
+			}
+			if elapsed > time.Second {
+				t.Errorf("Compile took %v", elapsed)
+			}
+			if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 1<<30 {
+				t.Errorf("Compile allocated %d MiB", alloc>>20)
 			}
 		})
 	}

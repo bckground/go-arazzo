@@ -60,6 +60,9 @@ func compile(ctx context.Context, doc Document, workflowID string, cfg Config) (
 		q := c.queue[i]
 		c.unit = q.u
 		c.flows[q.u.qualify(q.name)] = c.workflow(q.u.doc.Arazzo.Workflows.Find(q.name))
+		if c.budget != nil {
+			return nil, &CompileError{Findings: []Finding{*c.budget}}
+		}
 	}
 	c.cycles()
 	if len(c.findings) > 0 {
@@ -143,6 +146,8 @@ type compiler struct {
 	*unit
 	ctx       context.Context
 	findings  []Finding
+	converted int                                  // YAML nodes converted, see nodeValue
+	budget    *Finding                             // set once converted exceeds maxCompileNodes
 	used      map[string]map[string]SecurityScheme // qualified source -> scheme key -> scheme
 	types     map[string]SourceType                // qualified source -> type
 	flows     map[string]*flow                     // by qualified workflow ID
@@ -157,6 +162,12 @@ type loc struct{ workflow, step string }
 
 func (c *compiler) fail(l loc, field string, err error) {
 	f := Finding{Workflow: l.workflow, Step: l.step, Field: field, Message: err.Error()}
+	if errors.Is(err, errNodeBudget) {
+		if c.budget == nil {
+			c.budget = &f
+		}
+		return
+	}
 	if errors.Is(err, expr.ErrUnsupported) || errors.Is(err, ErrUnsupported) {
 		f.Err = ErrUnsupported
 	}

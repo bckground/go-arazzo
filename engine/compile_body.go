@@ -47,7 +47,7 @@ func (c *compiler) replacement(l loc, field string, r *arazzo.PayloadReplacement
 		}
 	}
 	if r.Value != nil {
-		v, err := nodeValue(r.Value)
+		v, err := nodeValue(r.Value, &c.converted)
 		if err != nil {
 			c.fail(l, field+".value", err)
 			return replacement{}, false

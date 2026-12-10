@@ -36,7 +36,7 @@ func (c *compiler) workflow(w *arazzo.Workflow) *flow {
 		if a.Components != nil {
 			comps = a.Components.GetCore().Inputs.ValueNode
 		}
-		sch, err := compileSchema(node, comps)
+		sch, err := compileSchema(node, comps, &c.converted)
 		if err != nil {
 			c.fail(l, "inputs", err)
 		}
@@ -261,7 +261,7 @@ func (c *compiler) value(n *yaml.Node) (expr.Value, error) {
 	var v any
 	if n != nil {
 		var err error
-		if v, err = nodeValue(n); err != nil {
+		if v, err = nodeValue(n, &c.converted); err != nil {
 			return nil, err
 		}
 	}
