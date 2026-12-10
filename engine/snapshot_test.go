@@ -303,11 +303,13 @@ func TestFingerprintCoversExternalReferences(t *testing.T) {
 
 // TestInvalidUTF8NeverEntersState: JSON cannot carry invalid UTF-8, so the
 // machine replaces it at ingest, as JSON would, and snapshots change nothing.
+// A machine restored before and after the first delivery ends as the
+// uninterrupted one.
 func TestInvalidUTF8NeverEntersState(t *testing.T) {
 	const bad, fixed = "a\xffb", "a�b"
 	doc := inlineDoc(t, head10+`workflows:
   - workflowId: w
-    inputs: {type: object, properties: {name: {type: string}}}
+    inputs: {type: object, properties: {name: {type: string}, obj: {type: object}}}
     steps:
       - stepId: a
         operationId: loginUser
@@ -315,41 +317,53 @@ func TestInvalidUTF8NeverEntersState(t *testing.T) {
       - {stepId: b, operationId: loginUser}
     outputs:
       in: $inputs.name
+      obj: $inputs.obj
       body: $steps.a.outputs.body
       header: $steps.a.outputs.header
       url: $steps.a.outputs.url
 `)
 	w := compile(t, doc, "w")
+	outputs := func(name string, v any) map[string]any {
+		out := map[string]any{"in": nil, "obj": nil, "body": nil, "header": nil, "url": nil}
+		out[name] = v
+		return out
+	}
 	tests := []struct {
 		name   string
 		inputs map[string]any
 		result engine.Result
 		want   engine.Outcome
 	}{
-		{"input", map[string]any{"name": bad}, engine.Result{Status: 200},
-			engine.Outcome{Outputs: map[string]any{"in": fixed, "body": nil, "header": nil, "url": nil}}},
-		{"input key", map[string]any{bad: "x"}, engine.Result{Status: 200},
-			engine.Outcome{Outputs: map[string]any{"in": nil, "body": nil, "header": nil, "url": nil}}},
+		{"input", map[string]any{"name": bad}, engine.Result{Status: 200}, engine.Outcome{Outputs: outputs("in", fixed)}},
+		{"input key", map[string]any{"obj": map[string]any{bad: "x"}}, engine.Result{Status: 200},
+			engine.Outcome{Outputs: outputs("obj", map[string]any{fixed: "x"})}},
 		{"text body", nil, engine.Result{Status: 200, ContentType: "text/plain", Body: []byte(bad)},
-			engine.Outcome{Outputs: map[string]any{"in": nil, "body": fixed, "header": nil, "url": nil}}},
+			engine.Outcome{Outputs: outputs("body", fixed)}},
 		{"header value", nil, engine.Result{Status: 200, Headers: map[string][]string{"X-Bad": {bad}}},
-			engine.Outcome{Outputs: map[string]any{"in": nil, "body": nil, "header": fixed, "url": nil}}},
-		{"url", nil, engine.Result{Status: 200, URL: bad},
-			engine.Outcome{Outputs: map[string]any{"in": nil, "body": nil, "header": nil, "url": fixed}}},
+			engine.Outcome{Outputs: outputs("header", fixed)}},
+		{"url", nil, engine.Result{Status: 200, URL: bad}, engine.Outcome{Outputs: outputs("url", fixed)}},
 		{"error", nil, engine.Result{Err: bad},
 			engine.Outcome{Failure: &engine.Failure{Workflow: "w", Step: "a", Kind: engine.FailureCall, Message: fixed}}},
+	}
+	roundTrip := func(t *testing.T, m *engine.Machine) *engine.Machine {
+		t.Helper()
+		b := snapshot(t, m)
+		r := restore(t, w, b)
+		if again := snapshot(t, r); !bytes.Equal(again, b) {
+			t.Errorf("snapshot of restored machine:\n%s\nwant\n%s", again, b)
+		}
+		return r
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			m := start(t, w, tt.inputs)
-			if err := m.Deliver(1, tt.result); err != nil {
-				t.Fatal(err)
+			r := roundTrip(t, m)
+			for _, m := range []*engine.Machine{m, r} {
+				if err := m.Deliver(1, tt.result); err != nil {
+					t.Fatal(err)
+				}
 			}
-			b := snapshot(t, m)
-			r := restore(t, w, b)
-			if again := snapshot(t, r); !bytes.Equal(again, b) {
-				t.Errorf("snapshot of restored machine:\n%s\nwant\n%s", again, b)
-			}
+			r = roundTrip(t, r)
 			for _, m := range []*engine.Machine{m, r} {
 				if _, done := m.Outcome(); !done {
 					if err := m.Deliver(2, jsonResult(200, `{}`)); err != nil {
