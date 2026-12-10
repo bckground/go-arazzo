@@ -1,1 +1,5 @@
-/.local/
+/mise.local.toml
+/mise.local.lock
+
+# Add personal artifacts here:
+/.local
