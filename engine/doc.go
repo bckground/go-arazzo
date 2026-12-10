@@ -32,5 +32,6 @@
 // # Documents
 //
 // Compile reads and writes its Document: the library's validation and
-// serialisation update it.
+// serialisation update it. Compile calls are serialised; a compiled Workflow
+// is safe for concurrent use.
 package engine

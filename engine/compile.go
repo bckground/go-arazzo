@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/bckground/go-arazzo/internal/expr"
 	"github.com/speakeasy-api/openapi/arazzo"
@@ -14,13 +15,29 @@ import (
 	"github.com/speakeasy-api/openapi/validation"
 )
 
+// compileMu serialises Compile calls: the library's validation and
+// serialisation write to the caller's documents while compilation reads them.
+var compileMu sync.Mutex
+
 // Compile analyses the named workflow of doc.Arazzo and every workflow it can
-// reach. The result is immutable and safe for concurrent use. Compile may
-// return ctx's error.
+// reach. The result is immutable and safe for concurrent use. Compile calls
+// are serialised. Compile may return ctx's error.
 func Compile(ctx context.Context, doc Document, workflowID string, cfg Config) (*Workflow, error) {
 	if cfg.MaxRetryDelay <= 0 {
 		return nil, &ConfigError{Field: "MaxRetryDelay", Message: "must be greater than zero"}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	compileMu.Lock()
+	defer compileMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return compile(ctx, doc, workflowID, cfg)
+}
+
+func compile(ctx context.Context, doc Document, workflowID string, cfg Config) (*Workflow, error) {
 	if doc.Arazzo == nil {
 		return nil, &CompileError{Findings: []Finding{{Message: "no Arazzo document"}}}
 	}
