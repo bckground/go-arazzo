@@ -11,6 +11,44 @@ import (
 
 var jsonNumberRe = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
 
+// maxDocumentNodes caps the nodes of a document's YAML tree, counting an
+// alias's nodes each time it is expanded.
+const maxDocumentNodes = 1_000_000
+
+// scanAliases rejects a YAML tree with an alias to an enclosing node or more
+// than maxDocumentNodes nodes. The library's validation expands aliases
+// unguarded.
+func scanAliases(root *yaml.Node) error {
+	nodes, open := 0, map[*yaml.Node]bool{}
+	var walk func(*yaml.Node) error
+	walk = func(n *yaml.Node) error {
+		if nodes++; nodes > maxDocumentNodes {
+			return fmt.Errorf("line %d: YAML aliases expand the document beyond %d nodes", n.Line, maxDocumentNodes)
+		}
+		if n.Kind == yaml.AliasNode {
+			switch {
+			case n.Alias == nil:
+				return nil
+			case open[n.Alias]:
+				return fmt.Errorf("line %d: YAML alias %q refers to an enclosing node", n.Line, n.Value)
+			}
+			return walk(n.Alias)
+		}
+		open[n] = true
+		defer delete(open, n)
+		for _, c := range n.Content {
+			if err := walk(c); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if root == nil {
+		return nil
+	}
+	return walk(root)
+}
+
 // maxValueNodes caps the nodes converted for one value, counting an alias's
 // nodes each time it is expanded.
 const maxValueNodes = 100_000

@@ -549,6 +549,8 @@ func bomb(levels int) string {
 	return "{" + strings.Join(parts, ", ") + "}"
 }
 
+// TestCompileYAMLAliases loads documents without the library's validation,
+// which expands aliases itself.
 func TestCompileYAMLAliases(t *testing.T) {
 	payload := func(v string) string {
 		return head10 + `workflows:
@@ -568,25 +570,36 @@ func TestCompileYAMLAliases(t *testing.T) {
       - {stepId: a, operationId: loginUser}
 `
 	}
+	billing := func(t *testing.T, src string) engine.Document {
+		doc := loadDoc(t, "imports.arazzo.yaml")
+		doc.Imports = map[string]engine.Document{"billing": unvalidatedDoc(t, src)}
+		return doc
+	}
 	tests := []struct {
-		name    string
-		src     string
-		finding engine.Finding // zero: compiles
+		name     string
+		doc      func(*testing.T, string) engine.Document
+		workflow string
+		src      string
+		finding  *engine.Finding // nil: compiles
+		want     string          // substring of the error
 	}{
-		{"payload cycle", payload("&x {name: *x}"), engine.Finding{Workflow: "w", Step: "a", Field: "requestBody.payload"}},
-		{"payload expansion", payload(bomb(7)), engine.Finding{Workflow: "w", Step: "a", Field: "requestBody.payload"}},
-		{"payload reuse", payload("{a: &n {k: 1}, b: *n, c: [*n, *n]}"), engine.Finding{}},
-		// The library's validation expands inputs schemas itself, so a cycle
-		// overflows its stack and a larger document costs it seconds.
-		{"inputs expansion", inputs("{type: object, x-bomb: " + bomb(5) + "}"), engine.Finding{Workflow: "w", Field: "inputs"}},
-		{"inputs reuse", inputs("{type: object, properties: {a: &str {type: string}, b: *str}}"), engine.Finding{}},
+		{"cycle in a payload", unvalidatedDoc, "w", payload("&x {name: *x}"), &engine.Finding{}, "root document: line"},
+		{"cycle in an inputs schema", unvalidatedDoc, "w", inputs("&s {type: object, x-loop: *s}"), &engine.Finding{}, "enclosing"},
+		{"document expansion", unvalidatedDoc, "w", inputs("{type: object, x-bomb: " + bomb(8) + "}"), &engine.Finding{}, "1000000"},
+		{"cycle in an import", billing, "checkout", inputs("&s {type: object, x-loop: *s}"), &engine.Finding{}, `imported document "billing"`},
+		{"payload expansion", unvalidatedDoc, "w", payload(bomb(5)),
+			&engine.Finding{Workflow: "w", Step: "a", Field: "requestBody.payload"}, "100000"},
+		{"inputs expansion", unvalidatedDoc, "w", inputs("{type: object, x-bomb: " + bomb(5) + "}"),
+			&engine.Finding{Workflow: "w", Field: "inputs"}, "100000"},
+		{"payload reuse", unvalidatedDoc, "w", payload("{a: &n {k: 1}, b: *n, c: [*n, *n]}"), nil, ""},
+		{"inputs reuse", unvalidatedDoc, "w", inputs("{type: object, properties: {a: &str {type: string}, b: *str}}"), nil, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			doc := inlineDoc(t, tt.src)
+			doc := tt.doc(t, tt.src)
 			done := make(chan error, 1)
 			go func() {
-				_, err := engine.Compile(context.Background(), doc, "w", testConfig)
+				_, err := engine.Compile(context.Background(), doc, tt.workflow, testConfig)
 				done <- err
 			}()
 			var err error
@@ -595,15 +608,15 @@ func TestCompileYAMLAliases(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("Compile did not return within 5s")
 			}
-			if tt.finding == (engine.Finding{}) {
+			if tt.finding == nil {
 				if err != nil {
 					t.Fatalf("Compile: %v", err)
 				}
 				return
 			}
 			var ce *engine.CompileError
-			if !errors.As(err, &ce) || !hasFinding(ce, tt.finding) {
-				t.Fatalf("err = %v, want finding at %+v", err, tt.finding)
+			if !errors.As(err, &ce) || !hasFinding(ce, *tt.finding) || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("err = %v, want finding at %+v mentioning %q", err, *tt.finding, tt.want)
 			}
 		})
 	}

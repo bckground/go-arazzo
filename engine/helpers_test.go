@@ -35,6 +35,23 @@ func inlineDoc(t *testing.T, src string) engine.Document {
 	return parseDoc(t, filepath.Join("testdata", "inline.arazzo.yaml"), strings.NewReader(src))
 }
 
+// unvalidatedDoc parses src like inlineDoc, without imports, skipping the
+// library's validation, which would expand its YAML aliases.
+func unvalidatedDoc(t *testing.T, src string) engine.Document {
+	t.Helper()
+	ctx := context.Background()
+	abs, err := filepath.Abs(filepath.Join("testdata", "inline.arazzo.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _, err := arazzo.Unmarshal(ctx, strings.NewReader(src), arazzo.WithSkipValidation())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources, _ := arazzo.LoadSourceDescriptions(ctx, a, arazzo.LoadSourcesOptions{DocumentLocation: abs})
+	return engine.Document{Arazzo: a, Sources: sources}
+}
+
 // parseDoc parses the document at path from r with its source descriptions
 // and, from disk, one Imports entry per loaded arazzo source description,
 // recursively. A document already on the import path is not imported again,

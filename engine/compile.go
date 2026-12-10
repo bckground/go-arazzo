@@ -72,9 +72,17 @@ func compile(ctx context.Context, doc Document, workflowID string, cfg Config) (
 	return &Workflow{cfg: cfg, root: workflowID, flows: c.flows, reqs: c.requirements(), fp: fp}, nil
 }
 
-// validate runs the library's validation. Only error-severity findings count.
+// validate runs the library's validation, unless the document's YAML aliases
+// would make it overflow or stall. Only error-severity findings count.
 // Findings of an imported document start with its import path.
 func validate(ctx context.Context, doc Document, path string) []Finding {
+	if err := scanAliases(doc.Arazzo.GetRootNode()); err != nil {
+		name := "root document"
+		if path != "" {
+			name = fmt.Sprintf("imported document %q", path)
+		}
+		return []Finding{{Message: name + ": " + err.Error()}}
+	}
 	errs := doc.Arazzo.Validate(ctx)
 	errs = append(errs, doc.Arazzo.ValidateSources(ctx, doc.Sources)...)
 	validation.SortValidationErrors(errs)
