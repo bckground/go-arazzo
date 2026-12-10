@@ -377,27 +377,34 @@ func TestSecretsAreRedacted(t *testing.T) {
 
 func TestRedirects(t *testing.T) {
 	key := engine.SecurityScheme{Key: "k", Type: "apiKey", In: "header", Name: "X-Key"}
+	query := engine.SecurityScheme{Key: "k", Type: "apiKey", In: "query", Name: "key"}
+	cookie := engine.SecurityScheme{Key: "k", Type: "apiKey", In: "cookie", Name: "sid"}
 	stop := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	tests := []struct {
 		name      string
 		security  []engine.SecurityRequirement
-		cross     bool // redirect to another host
+		to        string // "": same origin; host: another host and port; port: another port
 		check     func(*http.Request, []*http.Request) error
 		wantFinal bool // the redirect is followed
 	}{
-		{"secured cross-host", []engine.SecurityRequirement{{key}}, true, nil, false},
-		{"secured same-origin", []engine.SecurityRequirement{{key}}, false, nil, true},
-		{"secured same-origin, caller stops", []engine.SecurityRequirement{{key}}, false, stop, false},
-		{"anonymous cross-host", nil, true, nil, true},
-		{"anonymous alternative cross-host", []engine.SecurityRequirement{{}}, true, nil, true},
+		{"secured cross-host", []engine.SecurityRequirement{{key}}, "host", nil, false},
+		{"secured other port", []engine.SecurityRequirement{{key}}, "port", nil, false},
+		{"apiKey query cross-host", []engine.SecurityRequirement{{query}}, "host", nil, false},
+		{"apiKey cookie cross-host", []engine.SecurityRequirement{{cookie}}, "host", nil, false},
+		{"secured same-origin", []engine.SecurityRequirement{{key}}, "", nil, true},
+		{"secured same-origin, caller stops", []engine.SecurityRequirement{{key}}, "", stop, false},
+		{"anonymous cross-host", nil, "host", nil, true},
+		{"anonymous other port", nil, "port", nil, true},
+		{"anonymous alternative cross-host", []engine.SecurityRequirement{{}}, "host", nil, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			other, otherRec := newServer(t)
-			target := "/final"
-			if tt.cross {
-				target = strings.Replace(other.URL, "127.0.0.1", "localhost", 1) + "/final"
-			}
+			target := map[string]string{
+				"":     "/final",
+				"host": strings.Replace(other.URL, "127.0.0.1", "localhost", 1) + "/final",
+				"port": other.URL + "/final",
+			}[tt.to]
 			var final *http.Request
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/final" {
@@ -425,10 +432,10 @@ func TestRedirects(t *testing.T) {
 			if followed != tt.wantFinal {
 				t.Fatalf("followed = %v, want %v (result %d %s)", followed, tt.wantFinal, res.Status, res.URL)
 			}
-			if !tt.wantFinal && (res.Status != http.StatusFound || res.URL != srv.URL+"/start") {
+			if !tt.wantFinal && (res.Status != http.StatusFound || !strings.HasPrefix(res.URL, srv.URL+"/start")) {
 				t.Fatalf("result = %d %s, want the redirect itself", res.Status, res.URL)
 			}
-			if tt.wantFinal && !tt.cross && final.Header.Get("X-Key") != "s3cr3t" {
+			if tt.wantFinal && tt.to == "" && final.Header.Get("X-Key") != "s3cr3t" {
 				t.Fatalf("same-origin redirect lost the secret: X-Key = %q", final.Header.Get("X-Key"))
 			}
 		})
