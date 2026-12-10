@@ -13,6 +13,8 @@ var (
 	ErrStaleEffect = errors.New("stale effect")
 	// ErrSnapshotMismatch: the snapshot is of another workflow, document, Config or format version.
 	ErrSnapshotMismatch = errors.New("snapshot mismatch")
+	// ErrSnapshotInvalid: the snapshot's state is inconsistent.
+	ErrSnapshotInvalid = errors.New("snapshot invalid")
 )
 
 // ConfigError reports an invalid Config field.

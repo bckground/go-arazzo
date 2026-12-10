@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -407,5 +408,108 @@ operations:
 	}
 	if _, err := second.Restore(snapshot(t, m)); !errors.Is(err, engine.ErrSnapshotMismatch) {
 		t.Errorf("Restore = %v, want ErrSnapshotMismatch", err)
+	}
+}
+
+// TestRestoreRejectsInvalidState edits a valid snapshot of a machine with a
+// completed dependency, an in-flight receive and a sub-workflow frame.
+func TestRestoreRejectsInvalidState(t *testing.T) {
+	w := compile(t, inlineDoc(t, `arazzo: 1.1.0
+info: {title: t, version: "1"}
+sourceDescriptions:
+  - {name: petstore, url: ./petstore.openapi.yaml, type: openapi}
+  - {name: orders, url: ./orders.asyncapi.yaml, type: asyncapi}
+workflows:
+  - workflowId: w
+    dependsOn: [d]
+    steps:
+      - stepId: confirm
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+        correlationId: r1
+      - {stepId: sub, workflowId: v}
+  - workflowId: d
+    steps:
+      - {stepId: a, operationId: $sourceDescriptions.petstore.loginUser}
+  - workflowId: v
+    steps:
+      - {stepId: b, operationId: $sourceDescriptions.petstore.loginUser}
+`), "w")
+	m := start(t, w, nil)
+	if err := m.Deliver(1, jsonResult(200, `{}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := trace(m.Pending()), []string{"w/confirm#1", "v/b#1"}; !slices.Equal(got, want) {
+		t.Fatalf("pending = %v, want %v", got, want)
+	}
+	valid := snapshot(t, m)
+	restore(t, w, valid)
+
+	type state = map[string]any
+	frame := func(s state, i int) state { return s["frames"].([]any)[i].(state) }
+	pending := func(s state, i int) state { return s["pending"].([]any)[i].(state) }
+	tests := []struct {
+		name string
+		edit func(state)
+		want string // substring of the error
+	}{
+		{"header only", func(s state) {
+			for k := range s {
+				if k != "version" && k != "fingerprint" {
+					delete(s, k)
+				}
+			}
+		}, "outcome or frames"},
+		{"outcome and frames", func(s state) { s["outcome"] = state{"outputs": state{}} }, "outcome or frames"},
+		{"outcome and pending", func(s state) { s["outcome"], s["frames"] = state{"outputs": state{}}, []any{} }, "pending"},
+		{"no completed map", func(s state) { delete(s, "completed") }, "completed"},
+		{"unknown completed workflow", func(s state) { s["completed"].(state)["nope"] = state{} }, "nope"},
+		{"unknown frame workflow", func(s state) { frame(s, 1)["workflow"] = "nope" }, "nope"},
+		{"unknown replaced workflow", func(s state) { frame(s, 1)["replaced"] = []any{state{"workflow": "nope"}} }, "nope"},
+		{"no step outputs", func(s state) { frame(s, 0)["outputs"] = nil }, "outputs"},
+		{"step past the end", func(s state) { frame(s, 1)["step"] = 2 }, "step 2"},
+		{"negative step", func(s state) { frame(s, 1)["step"] = -1 }, "step -1"},
+		{"dependency out of range", func(s state) { frame(s, 0)["deps"] = 2 }, "dependency 2"},
+		{"join step out of range", func(s state) { frame(s, 0)["join"] = state{"step": 3, "attempt": 1} }, "step 3"},
+		{"detour step out of range", func(s state) { frame(s, 0)["detour"] = state{"step": 2} }, "detour step 2"},
+		{"unknown detour workflow", func(s state) {
+			frame(s, 0)["detour"] = state{"step": -1, "workflow": "nope", "running": true}
+		}, "nope"},
+		{"detour after the last step", func(s state) {
+			f := frame(s, 1)
+			f["step"], f["detour"] = 1, state{"step": 0}
+		}, "detour"},
+		{"in-flight step out of range", func(s state) { frame(s, 0)["inFlight"].([]any)[0].(state)["step"] = 5 }, "step 5"},
+		{"settled step out of range", func(s state) {
+			inf := frame(s, 0)["inFlight"].([]any)[0].(state)
+			inf["step"], inf["settled"] = 5, state{"outputs": state{}}
+		}, "step 5"},
+		{"caller after its last step", func(s state) { frame(s, 0)["step"] = 2 }, "caller"},
+		{"awaited step after the last", func(s state) { frame(s, 1)["step"] = 1 }, "awaits"},
+		{"empty effect", func(s state) { s["pending"].([]any)[1] = state{} }, "effect"},
+		{"duplicate seq", func(s state) { pending(s, 1)["call"].(state)["seq"] = 2 }, "seq 2"},
+		{"seq not below next", func(s state) { s["nextSeq"] = 3 }, "seq 3"},
+		{"nothing pending", func(s state) { s["pending"] = []any{} }, "nothing pending"},
+		{"two blocking effects", func(s state) {
+			s["nextSeq"], s["pending"] = 5, append(s["pending"].([]any), state{"sleep": state{"seq": 4}})
+		}, "blocking"},
+		{"in-flight call not pending", func(s state) { s["pending"] = s["pending"].([]any)[1:] }, "in-flight"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var s state
+			if err := json.Unmarshal(valid, &s); err != nil {
+				t.Fatal(err)
+			}
+			tt.edit(s)
+			b, err := json.Marshal(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = w.Restore(b)
+			if !errors.Is(err, engine.ErrSnapshotInvalid) || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Restore = %v, want ErrSnapshotInvalid mentioning %q", err, tt.want)
+			}
+		})
 	}
 }

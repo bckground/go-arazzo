@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -42,8 +43,9 @@ func (m *Machine) Snapshot() ([]byte, error) {
 }
 
 // Restore rebuilds a machine from a Snapshot. A snapshot of another workflow,
-// document, Config or format version fails with ErrSnapshotMismatch. The host
-// restarts the restored machine's pending effects.
+// document, Config or format version fails with ErrSnapshotMismatch; an
+// inconsistent one with ErrSnapshotInvalid. The host restarts the restored
+// machine's pending effects.
 func (w *Workflow) Restore(snap []byte) (*Machine, error) {
 	var h snapshotHeader
 	if err := json.Unmarshal(snap, &h); err != nil {
@@ -59,7 +61,119 @@ func (w *Workflow) Restore(snap []byte) (*Machine, error) {
 	if err := decodeNumbers(snap, &s); err != nil {
 		return nil, fmt.Errorf("restore: %w", err)
 	}
+	if err := w.check(&s.machineState); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSnapshotInvalid, err)
+	}
 	return &Machine{wf: w, st: s.machineState}, nil
+}
+
+// check reports a state no machine of w can reach and that later calls could
+// panic or hang on.
+func (w *Workflow) check(st *machineState) error {
+	if (st.Outcome != nil) == (len(st.Frames) > 0) {
+		return errors.New("want exactly one of an outcome or frames")
+	}
+	if st.Outcome != nil && len(st.Pending) > 0 {
+		return errors.New("pending effects after the outcome")
+	}
+	if st.Completed == nil {
+		return errors.New("no completed workflows")
+	}
+	for _, id := range slices.Sorted(maps.Keys(st.Completed)) {
+		if w.flows[id] == nil {
+			return fmt.Errorf("completed workflow %q unknown", id)
+		}
+	}
+	seqs := map[int]bool{}
+	calls := map[int]bool{} // pending calls not yet claimed by an in-flight step
+	sleeps := 0
+	for _, e := range st.Pending {
+		var seq int
+		switch {
+		case e.Call != nil && e.Sleep == nil:
+			seq, calls[e.Call.Seq] = e.Call.Seq, true
+		case e.Sleep != nil && e.Call == nil:
+			seq = e.Sleep.Seq
+			sleeps++
+		default:
+			return errors.New("pending effect is neither a call nor a sleep")
+		}
+		if seqs[seq] || seq >= st.NextSeq {
+			return fmt.Errorf("pending seq %d repeated or not below next seq %d", seq, st.NextSeq)
+		}
+		seqs[seq] = true
+	}
+	if len(st.Frames) > 0 && len(st.Pending) == 0 {
+		return errors.New("nothing pending")
+	}
+	for i := range st.Frames {
+		f := &st.Frames[i]
+		fl := w.flows[f.Workflow]
+		if fl == nil {
+			return fmt.Errorf("frame workflow %q unknown", f.Workflow)
+		}
+		for _, r := range f.Replaced {
+			if w.flows[r.Workflow] == nil {
+				return fmt.Errorf("replaced workflow %q unknown", r.Workflow)
+			}
+		}
+		if f.Outputs == nil {
+			return fmt.Errorf("workflow %q: no step outputs", f.Workflow)
+		}
+		if f.Deps < 0 || f.Deps > len(fl.deps) {
+			return fmt.Errorf("workflow %q: dependency %d out of range", f.Workflow, f.Deps)
+		}
+		if err := w.checkActivation(fl, f.Step, f.Detour, f.Join); err != nil {
+			return fmt.Errorf("workflow %q: %w", f.Workflow, err)
+		}
+		for _, inf := range f.InFlight {
+			if inf.Step < 0 || inf.Step >= len(fl.steps) {
+				return fmt.Errorf("workflow %q: in-flight step %d out of range", f.Workflow, inf.Step)
+			}
+			if inf.Settled == nil {
+				if !calls[inf.Seq] {
+					return fmt.Errorf("workflow %q: in-flight seq %d is not a pending call", f.Workflow, inf.Seq)
+				}
+				delete(calls, inf.Seq)
+			}
+		}
+		if i > 0 && (f.Return == returnStep || f.Return == returnDetour) {
+			if p := st.Frames[i-1]; p.Step >= len(w.flows[p.Workflow].steps) {
+				return fmt.Errorf("workflow %q: caller %q is after its last step", f.Workflow, p.Workflow)
+			}
+		}
+	}
+	if len(calls)+sleeps > 1 {
+		return errors.New("more than one blocking effect")
+	}
+	if len(calls) > 0 {
+		top := &st.Frames[len(st.Frames)-1]
+		if top.active() >= len(w.flows[top.Workflow].steps) {
+			return fmt.Errorf("workflow %q awaits a call after its last step", top.Workflow)
+		}
+	}
+	return nil
+}
+
+// checkActivation checks a step activation of fl and the activations it suspended.
+func (w *Workflow) checkActivation(fl *flow, step int, d *detour, join *activation) error {
+	if step < 0 || step > len(fl.steps) {
+		return fmt.Errorf("step %d out of range", step)
+	}
+	if d != nil {
+		switch {
+		case step == len(fl.steps):
+			return errors.New("detour after the last step")
+		case d.Workflow != "" && w.flows[d.Workflow] == nil:
+			return fmt.Errorf("detour workflow %q unknown", d.Workflow)
+		case d.Workflow == "" && (d.Step < 0 || d.Step >= len(fl.steps)):
+			return fmt.Errorf("detour step %d out of range", d.Step)
+		}
+	}
+	if join != nil {
+		return w.checkActivation(fl, join.Step, join.Detour, join.Join)
+	}
+	return nil
 }
 
 // fingerprint hashes what a compilation depends on: the workflow ID, the
