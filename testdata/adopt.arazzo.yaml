@@ -1,0 +1,79 @@
+arazzo: 1.0.1
+info:
+  title: Adopt
+  version: "1"
+sourceDescriptions:
+  - name: adoptions
+    url: ./adopt.openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: adopt
+    inputs:
+      type: object
+      required: [ownerId, adopter]
+      properties:
+        ownerId: {type: integer}
+        adopter: {type: string}
+    steps:
+      - stepId: find
+        operationId: findPets
+        parameters:
+          - {name: ownerId, in: path, value: $inputs.ownerId}
+          - {name: status, in: query, value: available}
+          - {name: X-Trace, in: header, value: e2e}
+        successCriteria:
+          - condition: $statusCode == 200
+        outputs:
+          petId: $response.body#/pets/0/id
+          petName: $response.body#/pets/0/name
+      - stepId: adopt
+        operationId: adoptPet
+        parameters:
+          - {name: petId, in: path, value: $steps.find.outputs.petId}
+        requestBody:
+          contentType: application/json
+          payload:
+            adopter: $inputs.adopter
+            pet: $steps.find.outputs.petName
+        successCriteria:
+          - condition: $statusCode == 201
+        onFailure:
+          - name: busy
+            type: retry
+            retryAfter: 30
+            retryLimit: 2
+            criteria:
+              - condition: $statusCode == 503
+        outputs:
+          adoptionId: $response.body#/id
+      - stepId: verify
+        workflowId: verify
+        parameters:
+          - {name: adoptionId, value: $steps.adopt.outputs.adoptionId}
+        outputs:
+          state: $outputs.state
+          fee: $outputs.fee
+    outputs:
+      petId: $steps.find.outputs.petId
+      adoptionId: $steps.adopt.outputs.adoptionId
+      state: $steps.verify.outputs.state
+      fee: $steps.verify.outputs.fee
+  - workflowId: verify
+    inputs:
+      type: object
+      required: [adoptionId]
+      properties:
+        adoptionId: {type: string}
+    steps:
+      - stepId: get
+        operationId: getAdoption
+        parameters:
+          - {name: adoptionId, in: path, value: $inputs.adoptionId}
+        successCriteria:
+          - condition: $statusCode == 200
+        outputs:
+          state: $response.body#/state
+          fee: $response.body#/fee
+    outputs:
+      state: $steps.get.outputs.state
+      fee: $steps.get.outputs.fee

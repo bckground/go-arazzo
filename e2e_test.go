@@ -1,0 +1,271 @@
+package arazzo_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/bckground/go-arazzo/engine"
+	"github.com/bckground/go-arazzo/httpclient"
+	"github.com/bckground/go-arazzo/internal/replay"
+	"github.com/speakeasy-api/openapi/arazzo"
+)
+
+const apiKey = "s3cret-key-9f2c"
+
+var inputs = map[string]any{"ownerId": json.Number("42"), "adopter": "ana"}
+
+// api is a test server for the adoptions API. It checks every request and
+// counts them by "METHOD path".
+type api struct {
+	*httptest.Server
+	mu     sync.Mutex
+	counts map[string]int
+}
+
+func newAPI(t *testing.T) *api {
+	t.Helper()
+	a := &api{counts: map[string]int{}}
+	a.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := r.Method + " " + r.URL.Path
+		a.mu.Lock()
+		a.counts[key]++
+		n := a.counts[key]
+		a.mu.Unlock()
+
+		fail := func(msg string) {
+			t.Errorf("%s: %s", key, msg)
+			http.Error(w, msg, http.StatusBadRequest)
+		}
+		if got := r.Header.Get("X-API-Key"); got != apiKey {
+			fail("api key header: " + got)
+			return
+		}
+		if r.URL.Query().Has("api_key") || strings.Contains(r.URL.RawQuery, apiKey) {
+			fail("api key in query")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch key {
+		case "GET /owners/42/pets":
+			if r.URL.Query().Get("status") != "available" || r.Header.Get("X-Trace") != "e2e" {
+				fail("query " + r.URL.RawQuery + ", trace " + r.Header.Get("X-Trace"))
+				return
+			}
+			_, _ = io.WriteString(w, `{"pets": [{"id": 7, "name": "rex"}, {"id": 8, "name": "tom"}]}`)
+		case "POST /pets/7/adoptions":
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil ||
+				r.Header.Get("Content-Type") != "application/json" ||
+				!reflect.DeepEqual(body, map[string]any{"adopter": "ana", "pet": "rex"}) {
+				fail("body")
+				return
+			}
+			if n == 1 {
+				w.Header().Set("Retry-After", "1")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{}`)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"id": "a-1"}`)
+		case "GET /adoptions/a-1":
+			_, _ = io.WriteString(w, `{"state": "confirmed", "fee": 12.5}`)
+		default:
+			fail("unexpected request")
+		}
+	}))
+	t.Cleanup(a.Close)
+	return a
+}
+
+// workflow loads the fixtures from disk and compiles the adopt workflow.
+func workflow(t *testing.T, a *api) (*engine.Workflow, engine.Clients) {
+	t.Helper()
+	ctx := context.Background()
+	path, err := filepath.Abs(filepath.Join("testdata", "adopt.arazzo.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, _, err := arazzo.Unmarshal(ctx, bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources, errs := arazzo.LoadSourceDescriptions(ctx, doc, arazzo.LoadSourcesOptions{DocumentLocation: path})
+	if len(errs) > 0 {
+		t.Fatal(errs)
+	}
+	w, err := engine.Compile(ctx, engine.Document{Arazzo: doc, Sources: sources}, "adopt",
+		engine.Config{MaxRetryDelay: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := httpclient.New(sources.Get("adoptions").OpenAPI,
+		httpclient.WithBaseURL(a.URL),
+		httpclient.WithHTTPClient(a.Client()),
+		httpclient.WithSecrets(func(_ context.Context, key string) (string, error) {
+			if key != "api_key" {
+				return "", httpclient.ErrSecretNotFound
+			}
+			return apiKey, nil
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w, engine.Clients{"adoptions": client}
+}
+
+// recorder keeps what crosses the engine boundary.
+type recorder struct {
+	engine.Client
+	mu    sync.Mutex
+	seen  []any
+	calls int
+}
+
+func (r *recorder) Do(ctx context.Context, c engine.Call) (engine.Result, error) {
+	res, err := r.Client.Do(ctx, c)
+	r.mu.Lock()
+	r.seen = append(r.seen, c, res)
+	r.calls++
+	r.mu.Unlock()
+	return res, err
+}
+
+var wantOutputs = map[string]any{
+	"petId":      json.Number("7"),
+	"adoptionId": "a-1",
+	"state":      "confirmed",
+	"fee":        json.Number("12.5"),
+}
+
+func wantCounts() map[string]int {
+	return map[string]int{"GET /owners/42/pets": 1, "POST /pets/7/adoptions": 2, "GET /adoptions/a-1": 1}
+}
+
+func noSecret(t *testing.T, v any) {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(b, []byte(apiKey)) {
+		t.Errorf("secret leaked: %s", b)
+	}
+}
+
+func TestEndToEndRun(t *testing.T) {
+	a := newAPI(t)
+	w, clients := workflow(t, a)
+	rec := &recorder{Client: clients["adoptions"]}
+	exec, err := w.Bind(engine.Clients{"adoptions": rec})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	out, err := exec.Run(context.Background(), inputs)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(out, wantOutputs) {
+		t.Errorf("outputs = %#v, want %#v", out, wantOutputs)
+	}
+	if !reflect.DeepEqual(a.counts, wantCounts()) {
+		t.Errorf("requests = %v, want %v", a.counts, wantCounts())
+	}
+	// Retry-After: 1 is clamped to 50ms.
+	if elapsed < 50*time.Millisecond || elapsed > 900*time.Millisecond {
+		t.Errorf("elapsed %v, want clamped retry delay of 50ms", elapsed)
+	}
+	if rec.calls != 4 {
+		t.Errorf("calls = %d, want 4", rec.calls)
+	}
+	noSecret(t, rec.seen)
+	noSecret(t, out)
+	for _, v := range rec.seen {
+		if c, ok := v.(engine.Call); ok && len(c.Security) != 1 {
+			t.Errorf("call %d security = %v, want one alternative naming the scheme", c.Seq, c.Security)
+		}
+	}
+}
+
+func TestEndToEndReplay(t *testing.T) {
+	plain := newAPI(t)
+	w, clients := workflow(t, plain)
+	exec, err := w.Bind(clients)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := exec.Run(context.Background(), inputs)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a := newAPI(t)
+	w, clients = workflow(t, a)
+	if _, err := w.Bind(clients); err != nil {
+		t.Fatal(err)
+	}
+	eng := replay.New(replay.Options{
+		Start: func() (replay.Machine, error) { return w.Start(inputs) },
+		Execute: func(c engine.Call) engine.Result {
+			res, err := clients.Do(context.Background(), c)
+			if err != nil {
+				return engine.Result{Err: err.Error()}
+			}
+			return res
+		},
+		Crash: func(int) bool { return true },
+	})
+	out, err := eng.Run()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Failure != nil {
+		t.Fatalf("failure: %+v", out.Failure)
+	}
+	if !reflect.DeepEqual(out.Outputs, want) || !reflect.DeepEqual(out.Outputs, wantOutputs) {
+		t.Errorf("outputs = %#v, want %#v", out.Outputs, want)
+	}
+	if !reflect.DeepEqual(a.counts, wantCounts()) {
+		t.Errorf("requests = %v, want %v", a.counts, wantCounts())
+	}
+	if got := eng.Slept(); got != 50*time.Millisecond {
+		t.Errorf("slept %v, want clamped 50ms", got)
+	}
+	calls := 0
+	for _, ev := range eng.History() {
+		if ev.Kind != replay.Scheduled {
+			continue
+		}
+		if bytes.Contains(ev.Command, []byte(`"duration"`)) {
+			continue
+		}
+		calls++
+		if n := eng.Executions(ev.Seq); n != 1 {
+			t.Errorf("seq %d executed %d times", ev.Seq, n)
+		}
+	}
+	if calls != 4 {
+		t.Errorf("scheduled calls = %d, want 4", calls)
+	}
+	noSecret(t, eng.History())
+	noSecret(t, out)
+}

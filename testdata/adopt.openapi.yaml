@@ -1,0 +1,43 @@
+openapi: 3.1.0
+info:
+  title: Adoptions
+  version: "1"
+servers:
+  - url: https://adoptions.invalid
+security:
+  - api_key: []
+paths:
+  /owners/{ownerId}/pets:
+    get:
+      operationId: findPets
+      parameters:
+        - {name: ownerId, in: path, required: true, schema: {type: integer}}
+        - {name: status, in: query, schema: {type: string}}
+        - {name: X-Trace, in: header, schema: {type: string}}
+      responses:
+        "200": {description: ok}
+  /pets/{petId}/adoptions:
+    post:
+      operationId: adoptPet
+      parameters:
+        - {name: petId, in: path, required: true, schema: {type: integer}}
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object}
+      responses:
+        "201": {description: created}
+        "503": {description: busy}
+  /adoptions/{adoptionId}:
+    get:
+      operationId: getAdoption
+      parameters:
+        - {name: adoptionId, in: path, required: true, schema: {type: string}}
+      responses:
+        "200": {description: ok}
+components:
+  securitySchemes:
+    api_key:
+      type: apiKey
+      in: header
+      name: X-API-Key
