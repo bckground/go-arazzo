@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/bckground/go-arazzo/engine"
@@ -163,16 +164,18 @@ func TestRunCallTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	begin := time.Now()
-	_, err = e.Run(context.Background(), nil)
-	var we *engine.WorkflowError
-	if !errors.As(err, &we) || we.Failure.Kind != engine.FailureCall ||
-		!strings.Contains(we.Failure.Message, context.DeadlineExceeded.Error()) {
-		t.Errorf("err = %v, want call failure on deadline", err)
-	}
-	if elapsed := time.Since(begin); elapsed > 5*time.Second {
-		t.Errorf("Run took %v", elapsed)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		begin := time.Now()
+		_, err := e.Run(context.Background(), nil)
+		var we *engine.WorkflowError
+		if !errors.As(err, &we) || we.Failure.Kind != engine.FailureCall ||
+			!strings.Contains(we.Failure.Message, context.DeadlineExceeded.Error()) {
+			t.Errorf("err = %v, want call failure on deadline", err)
+		}
+		if elapsed := time.Since(begin); elapsed != 20*time.Millisecond {
+			t.Errorf("Run took %v, want the 20ms timeout", elapsed)
+		}
+	})
 }
 
 func TestRunLateResultAfterTimeout(t *testing.T) {
@@ -186,12 +189,14 @@ func TestRunLateResultAfterTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.Run(context.Background(), nil)
-	var we *engine.WorkflowError
-	if !errors.As(err, &we) || we.Failure.Kind != engine.FailureCall ||
-		!strings.Contains(we.Failure.Message, context.DeadlineExceeded.Error()) {
-		t.Errorf("err = %v, want call failure on deadline", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		_, err := e.Run(context.Background(), nil)
+		var we *engine.WorkflowError
+		if !errors.As(err, &we) || we.Failure.Kind != engine.FailureCall ||
+			!strings.Contains(we.Failure.Message, context.DeadlineExceeded.Error()) {
+			t.Errorf("err = %v, want call failure on deadline", err)
+		}
+	})
 }
 
 func TestRunCancelledStartsNothing(t *testing.T) {
@@ -269,40 +274,46 @@ func retryExecutable(t *testing.T, retryAfter string, client engine.Client) *eng
 
 func TestRunSleep(t *testing.T) {
 	client := newScriptClient(reply{res: jsonResult(503, `{}`)}, reply{res: jsonResult(200, `{}`)})
-	begin := time.Now()
-	if _, err := retryExecutable(t, "0.02", client).Run(context.Background(), nil); err != nil {
-		t.Fatal(err)
-	}
-	if elapsed := time.Since(begin); elapsed < 20*time.Millisecond {
-		t.Errorf("Run took %v, want at least the 20ms delay", elapsed)
-	}
-	calls := client.recorded()
-	if len(calls) != 2 || calls[0].Attempt != 1 || calls[1].Attempt != 2 || calls[1].Seq != 3 {
-		t.Errorf("calls = %+v", calls)
-	}
+	e := retryExecutable(t, "0.02", client)
+	synctest.Test(t, func(t *testing.T) {
+		begin := time.Now()
+		if _, err := e.Run(context.Background(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if elapsed := time.Since(begin); elapsed != 20*time.Millisecond {
+			t.Errorf("Run took %v, want the 20ms delay", elapsed)
+		}
+		calls := client.recorded()
+		if len(calls) != 2 || calls[0].Attempt != 1 || calls[1].Attempt != 2 || calls[1].Seq != 3 {
+			t.Errorf("calls = %+v", calls)
+		}
+	})
 }
 
 func TestRunCancelledDuringSleep(t *testing.T) {
 	client := newScriptClient(reply{res: jsonResult(503, `{}`)})
-	client.started = make(chan engine.Call, 1)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func() {
-		<-client.started
-		time.Sleep(20 * time.Millisecond)
-		cancel()
-	}()
-	begin := time.Now()
-	_, err := retryExecutable(t, "30", client).Run(ctx, nil)
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("err = %v, want context.Canceled", err)
-	}
-	if elapsed := time.Since(begin); elapsed > 5*time.Second {
-		t.Errorf("Run took %v", elapsed)
-	}
-	if n := len(client.recorded()); n != 1 {
-		t.Errorf("%d calls, want 1", n)
-	}
+	e := retryExecutable(t, "30", client)
+	synctest.Test(t, func(t *testing.T) {
+		client.started = make(chan engine.Call, 1)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			<-client.started
+			time.Sleep(20 * time.Millisecond)
+			cancel()
+		}()
+		begin := time.Now()
+		_, err := e.Run(ctx, nil)
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v, want context.Canceled", err)
+		}
+		if elapsed := time.Since(begin); elapsed != 20*time.Millisecond {
+			t.Errorf("Run took %v, want the 20ms until cancellation", elapsed)
+		}
+		if n := len(client.recorded()); n != 1 {
+			t.Errorf("%d calls, want 1", n)
+		}
+	})
 }
 
 // funcClient answers calls with do.
