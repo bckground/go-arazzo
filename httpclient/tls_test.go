@@ -128,8 +128,8 @@ func TestMutualTLSFromCertificateFunc(t *testing.T) {
 		}
 		return &a.cert, nil
 	}
-	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL), WithHTTPClient(srv.Client()), WithCertificates(certs),
-		WithSecrets(func(context.Context, string) (string, error) {
+	c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.HTTPClient(srv.Client()), ClientOptions.Certificates(certs),
+		ClientOptions.Secrets(func(context.Context, string) (string, error) {
 			t.Error("secrets consulted")
 			return "", ErrSecretNotFound
 		}))
@@ -147,8 +147,8 @@ func TestMutualTLSFromCertificateFunc(t *testing.T) {
 func TestMutualTLSFromPEMSecret(t *testing.T) {
 	a := newTestCert(t, "a")
 	srv := newMTLSServer(t, a)
-	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL), WithHTTPClient(srv.Client()),
-		WithSecrets(secrets(map[string]string{"mtls": a.pemText})))
+	c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.HTTPClient(srv.Client()),
+		ClientOptions.Secrets(secrets(map[string]string{"mtls": a.pemText})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,8 +163,8 @@ func TestMutualTLSFromPEMSecret(t *testing.T) {
 func TestMutualTLSMalformedPEM(t *testing.T) {
 	a := newTestCert(t, "a")
 	srv := newMTLSServerAuth(t, tls.VerifyClientCertIfGiven, a)
-	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL), WithHTTPClient(srv.Client()),
-		WithSecrets(secrets(map[string]string{"mtls": "not pem", "bearer": "t"})))
+	c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.HTTPClient(srv.Client()),
+		ClientOptions.Secrets(secrets(map[string]string{"mtls": "not pem", "bearer": "t"})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestMutualTLSNoFallbackToBaseTransportCertificates(t *testing.T) {
 	hc.Transport.(*http.Transport).TLSClientConfig.Certificates = []tls.Certificate{a.cert}
 
 	t.Run("no injected certificate", func(t *testing.T) {
-		c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL), WithHTTPClient(hc))
+		c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.HTTPClient(hc))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -201,8 +201,8 @@ func TestMutualTLSNoFallbackToBaseTransportCertificates(t *testing.T) {
 		}
 	})
 	t.Run("injected certificate wins", func(t *testing.T) {
-		c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL), WithHTTPClient(hc),
-			WithSecrets(secrets(map[string]string{"mtls": b.pemText})))
+		c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.HTTPClient(hc),
+			ClientOptions.Secrets(secrets(map[string]string{"mtls": b.pemText})))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -227,7 +227,7 @@ func TestMutualTLSRotation(t *testing.T) {
 		defer mu.Unlock()
 		return &current.cert, nil
 	}
-	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL), WithHTTPClient(hc), WithCertificates(certs))
+	c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.HTTPClient(hc), ClientOptions.Certificates(certs))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,8 +248,8 @@ func TestMutualTLSRotation(t *testing.T) {
 func TestMutualTLSCertificateFuncNotFound(t *testing.T) {
 	srv, rec := newServer(t)
 	certs := func(context.Context, string) (*tls.Certificate, error) { return nil, ErrSecretNotFound }
-	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL), WithCertificates(certs),
-		WithSecrets(secrets(map[string]string{"bearer": "t"})))
+	c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.Certificates(certs),
+		ClientOptions.Secrets(secrets(map[string]string{"bearer": "t"})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +281,7 @@ func TestMutualTLSConnectionsStayApart(t *testing.T) {
 		}
 		return nil, ErrSecretNotFound
 	}
-	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL), WithHTTPClient(srv.Client()), WithCertificates(certs))
+	c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.HTTPClient(srv.Client()), ClientOptions.Certificates(certs))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,7 +311,7 @@ func TestMutualTLSIgnoresBaseTransportCertificates(t *testing.T) {
 	base := hc.Transport.(*http.Transport)
 	base.TLSClientConfig.Certificates = []tls.Certificate{a.cert}
 	certs := func(context.Context, string) (*tls.Certificate, error) { return &b.cert, nil }
-	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL), WithHTTPClient(hc), WithCertificates(certs))
+	c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.HTTPClient(hc), ClientOptions.Certificates(certs))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func TestMutualTLSCloneTLSNextProto(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			base := &http.Transport{TLSNextProto: tt.base}
-			c, err := New(parseDoc(t, mtlsDoc), WithBaseURL("https://x.test"), WithHTTPClient(&http.Client{Transport: base}))
+			c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL("https://x.test"), ClientOptions.HTTPClient(&http.Client{Transport: base}))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -371,7 +371,7 @@ func TestMutualTLSRequiresHTTPS(t *testing.T) {
 	a := newTestCert(t, "a")
 	srv, rec := newServer(t)
 	certs := func(context.Context, string) (*tls.Certificate, error) { return &a.cert, nil }
-	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL), WithCertificates(certs))
+	c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.Certificates(certs))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +385,7 @@ func TestMutualTLSRequiresHTTPS(t *testing.T) {
 
 func TestTwoMutualTLSSchemesInOneAlternative(t *testing.T) {
 	srv, rec := newServer(t)
-	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL))
+	c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL(srv.URL))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,9 +429,9 @@ func TestNewTransportRequirement(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			opts := []Option{WithBaseURL("http://x.test")}
+			opts := []ClientOption{ClientOptions.BaseURL("http://x.test")}
 			if tt.hc != nil {
-				opts = append(opts, WithHTTPClient(tt.hc))
+				opts = append(opts, ClientOptions.HTTPClient(tt.hc))
 			}
 			_, err := New(parseDoc(t, tt.doc), opts...)
 			if (err != nil) != tt.wantErr {
@@ -453,7 +453,7 @@ func TestMutualTLSRedirectToPlainHTTP(t *testing.T) {
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	certs := func(context.Context, string) (*tls.Certificate, error) { return &a.cert, nil }
-	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL), WithHTTPClient(srv.Client()), WithCertificates(certs))
+	c, err := New(parseDoc(t, mtlsDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.HTTPClient(srv.Client()), ClientOptions.Certificates(certs))
 	if err != nil {
 		t.Fatal(err)
 	}

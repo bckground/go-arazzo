@@ -115,9 +115,9 @@ func workflow(t *testing.T, a *api, maxRetryDelay time.Duration) (*engine.Workfl
 		t.Fatal(err)
 	}
 	client, err := httpclient.New(sources.Get("adoptions").OpenAPI,
-		httpclient.WithBaseURL(a.URL),
-		httpclient.WithHTTPClient(a.Client()),
-		httpclient.WithSecrets(func(_ context.Context, key string) (string, error) {
+		httpclient.ClientOptions.BaseURL(a.URL),
+		httpclient.ClientOptions.HTTPClient(a.Client()),
+		httpclient.ClientOptions.Secrets(func(_ context.Context, key string) (string, error) {
 			if key != "api_key" {
 				return "", httpclient.ErrSecretNotFound
 			}

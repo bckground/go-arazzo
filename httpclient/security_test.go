@@ -74,7 +74,7 @@ func TestSecuritySchemes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv, rec := newServer(t)
-			c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL), WithSecrets(secrets(map[string]string{"k": tt.secret})))
+			c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.Secrets(secrets(map[string]string{"k": tt.secret})))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -139,7 +139,7 @@ func TestSecurityAlternatives(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv, rec := newServer(t)
-			c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL), WithSecrets(tt.secrets))
+			c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.Secrets(tt.secrets))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -181,7 +181,7 @@ func TestSecurityAlternatives(t *testing.T) {
 
 func TestSecurityWithoutSecretsFunc(t *testing.T) {
 	srv, _ := newServer(t)
-	c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL))
+	c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +234,7 @@ func TestStepParameterWinsOverSecurity(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv, rec := newServer(t)
-			c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL), WithSecrets(secrets(map[string]string{"k": "secret"})))
+			c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.Secrets(secrets(map[string]string{"k": "secret"})))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -255,7 +255,7 @@ func TestStepParameterWinsOverSecurity(t *testing.T) {
 
 func TestAPIKeyCookieIsVerbatim(t *testing.T) {
 	srv, rec := newServer(t)
-	c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL), WithSecrets(secrets(map[string]string{"k": "a=b/c"})))
+	c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.Secrets(secrets(map[string]string{"k": "a=b/c"})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestAPIKeyCookieIsVerbatim(t *testing.T) {
 
 func TestCookieHeaderParameterWins(t *testing.T) {
 	srv, rec := newServer(t)
-	c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL), WithSecrets(secrets(map[string]string{"k": "secret"})))
+	c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.Secrets(secrets(map[string]string{"k": "secret"})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +306,7 @@ func TestQuerystringAndAPIKeyQuery(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv, rec := newServer(t)
-			c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL), WithSecrets(secrets(map[string]string{"k": "secret"})))
+			c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.Secrets(secrets(map[string]string{"k": "secret"})))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -329,7 +329,7 @@ func TestQuerystringAndAPIKeyQuery(t *testing.T) {
 func TestSecretsAreRedacted(t *testing.T) {
 	scheme := engine.SecurityScheme{Key: "k", Type: "apiKey", In: "query", Name: "key"}
 	srv, rec := newServer(t)
-	c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL), WithSecrets(secrets(map[string]string{"k": "s3cr3t"})))
+	c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.Secrets(secrets(map[string]string{"k": "s3cr3t"})))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -415,8 +415,8 @@ func TestRedirects(t *testing.T) {
 				http.Redirect(w, r, target, http.StatusFound)
 			}))
 			t.Cleanup(srv.Close)
-			c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL), WithHTTPClient(&http.Client{CheckRedirect: tt.check}),
-				WithSecrets(secrets(map[string]string{"k": "s3cr3t"})))
+			c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL), ClientOptions.HTTPClient(&http.Client{CheckRedirect: tt.check}),
+				ClientOptions.Secrets(secrets(map[string]string{"k": "s3cr3t"})))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -81,7 +81,7 @@ func TestParameters(t *testing.T) {
 			if tt.name == "path-level declaration" {
 				pathLevel, opLevel = `{name: q, in: query, style: form, explode: true}`, ``
 			}
-			c, err := New(parseDoc(t, paramDoc(opLevel, pathLevel)), WithBaseURL(srv.URL))
+			c, err := New(parseDoc(t, paramDoc(opLevel, pathLevel)), ClientOptions.BaseURL(srv.URL))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -118,7 +118,7 @@ func TestParameters(t *testing.T) {
 func TestOperationParameterOverridesPathLevel(t *testing.T) {
 	srv, rec := newServer(t)
 	doc := paramDoc(`{name: q, in: query, explode: false}`, `{name: q, in: query, explode: true}`)
-	c, err := New(parseDoc(t, doc), WithBaseURL(srv.URL))
+	c, err := New(parseDoc(t, doc), ClientOptions.BaseURL(srv.URL))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestOperationParameterOverridesPathLevel(t *testing.T) {
 
 func TestQuerystringAndMissingPathParameter(t *testing.T) {
 	srv, rec := newServer(t)
-	c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL))
+	c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ paths:
       QUERY:
         parameters: [{name: q, in: query, explode: false}]
 `
-	c, err := New(parseDoc(t, doc), WithBaseURL(srv.URL))
+	c, err := New(parseDoc(t, doc), ClientOptions.BaseURL(srv.URL))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestQuerystringMustBeAString(t *testing.T) {
 	for _, v := range []any{json.Number("1"), map[string]any{"a": "1"}, []any{"a=1"}, true, nil} {
 		t.Run(fmt.Sprintf("%T", v), func(t *testing.T) {
 			srv, rec := newServer(t)
-			c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL))
+			c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL))
 			if err != nil {
 				t.Fatal(err)
 			}

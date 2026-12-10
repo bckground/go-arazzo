@@ -25,11 +25,11 @@ paths: {}
 	tests := []struct {
 		name    string
 		doc     string
-		opts    []Option
+		opts    []ClientOption
 		want    string
 		wantErr bool
 	}{
-		{"option wins", withServers, []Option{WithBaseURL("http://opt.test/x/")}, "http://opt.test/x", false},
+		{"option wins", withServers, []ClientOption{ClientOptions.BaseURL("http://opt.test/x/")}, "http://opt.test/x", false},
 		{"first server with defaults", withServers, nil, "http://example.test:8080/base", false},
 		{"neither", emptyDoc, nil, "", true},
 		{"relative server", strings.Replace(withServers, "{scheme}://{host}:{port}/base", "/v1", 1), nil, "", true},
@@ -55,7 +55,7 @@ paths: {}
 
 func TestDoResult(t *testing.T) {
 	srv, rec := newServer(t)
-	c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL+"/api"))
+	c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL+"/api"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestDoResult(t *testing.T) {
 
 func TestResultURLDropsUserinfo(t *testing.T) {
 	srv, _ := newServer(t)
-	c, err := New(parseDoc(t, emptyDoc), WithBaseURL(strings.Replace(srv.URL, "://", "://ada:hunter2@", 1)))
+	c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(strings.Replace(srv.URL, "://", "://ada:hunter2@", 1)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestDoRejectsNonHTTPKinds(t *testing.T) {
 	for _, kind := range []engine.CallKind{engine.KindSend, engine.KindReceive, ""} {
 		t.Run(string(kind), func(t *testing.T) {
 			srv, rec := newServer(t)
-			c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL))
+			c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -115,7 +115,7 @@ func TestDoRejectsNonHTTPKinds(t *testing.T) {
 
 func TestDoTransportError(t *testing.T) {
 	srv, _ := newServer(t)
-	c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL))
+	c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestBody(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			srv, rec := newServer(t)
-			c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL))
+			c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL))
 			if err != nil {
 				t.Fatal(err)
 			}

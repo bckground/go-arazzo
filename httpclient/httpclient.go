@@ -48,28 +48,6 @@ type SecretFunc func(ctx context.Context, key string) (string, error)
 // ErrSecretNotFound when key has no certificate.
 type CertificateFunc func(ctx context.Context, key string) (*tls.Certificate, error)
 
-type options struct {
-	baseURL string
-	client  *http.Client
-	secrets SecretFunc
-	certs   CertificateFunc
-}
-
-// Option configures a Client.
-type Option func(*options)
-
-// WithBaseURL overrides the document's servers.
-func WithBaseURL(u string) Option { return func(o *options) { o.baseURL = u } }
-
-// WithHTTPClient sets the underlying HTTP client.
-func WithHTTPClient(c *http.Client) Option { return func(o *options) { o.client = c } }
-
-// WithSecrets sets the secret lookup.
-func WithSecrets(f SecretFunc) Option { return func(o *options) { o.secrets = f } }
-
-// WithCertificates sets the client certificate lookup for mutualTLS schemes.
-func WithCertificates(f CertificateFunc) Option { return func(o *options) { o.certs = f } }
-
 // Client implements engine.Client over HTTP.
 type Client struct {
 	doc     *openapi.OpenAPI
@@ -85,23 +63,23 @@ type Client struct {
 var _ engine.Client = (*Client)(nil)
 
 // New returns a Client for doc.
-func New(doc *openapi.OpenAPI, opts ...Option) (*Client, error) {
-	var o options
-	for _, opt := range opts {
-		opt(&o)
+func New(doc *openapi.OpenAPI, opts ...ClientOption) (*Client, error) {
+	var o clientOptions
+	if err := applyOptionsToClientOptions(&o, opts...); err != nil {
+		return nil, err
 	}
-	base := o.baseURL
+	base := o.BaseURL
 	if base == "" {
 		base = serverURL(doc)
 	}
 	if base == "" {
-		return nil, errors.New("httpclient: no base URL: set WithBaseURL or declare a server")
+		return nil, errors.New("httpclient: no base URL: set ClientOptions.BaseURL or declare a server")
 	}
 	u, err := url.Parse(base)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return nil, fmt.Errorf("httpclient: base URL %q is not absolute", base)
 	}
-	hc := o.client
+	hc := o.HTTPClient
 	if hc == nil {
 		hc = &http.Client{}
 	}
@@ -109,8 +87,8 @@ func New(doc *openapi.OpenAPI, opts ...Option) (*Client, error) {
 		doc:     doc,
 		baseURL: strings.TrimRight(base, "/"),
 		hc:      hc,
-		secrets: o.secrets,
-		certs:   o.certs,
+		secrets: o.Secrets,
+		certs:   o.Certificates,
 		mtls:    map[string]*http.Client{},
 	}
 	if declaresMutualTLS(doc) {
