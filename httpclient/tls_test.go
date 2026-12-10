@@ -420,3 +420,28 @@ func TestNewTransportRequirement(t *testing.T) {
 		})
 	}
 }
+
+func TestMutualTLSRedirectToPlainHTTP(t *testing.T) {
+	a := newTestCert(t, "a")
+	plain, plainRec := newServer(t)
+	pool := x509.NewCertPool()
+	pool.AddCert(a.x509)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plain.URL+"/final", http.StatusFound)
+	}))
+	srv.TLS = &tls.Config{ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	certs := func(context.Context, string) (*tls.Certificate, error) { return &a.cert, nil }
+	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL(srv.URL), WithHTTPClient(srv.Client()), WithCertificates(certs))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.Do(context.Background(), mtlsCall())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != http.StatusFound || plainRec.count() != 0 {
+		t.Fatalf("status = %d, plain server saw %d requests; want the redirect unfollowed", res.Status, plainRec.count())
+	}
+}

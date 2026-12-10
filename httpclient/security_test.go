@@ -3,6 +3,8 @@ package httpclient
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -362,5 +364,64 @@ func TestSecretsAreRedacted(t *testing.T) {
 	}
 	if want := srv.URL + "/p?q=visible&key=mine"; res.URL != want {
 		t.Fatalf("URL = %q, want %q", res.URL, want)
+	}
+}
+
+func TestRedirects(t *testing.T) {
+	key := engine.SecurityScheme{Key: "k", Type: "apiKey", In: "header", Name: "X-Key"}
+	stop := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	tests := []struct {
+		name      string
+		security  []engine.SecurityRequirement
+		cross     bool // redirect to another host
+		check     func(*http.Request, []*http.Request) error
+		wantFinal bool // the redirect is followed
+	}{
+		{"secured cross-host", []engine.SecurityRequirement{{key}}, true, nil, false},
+		{"secured same-origin", []engine.SecurityRequirement{{key}}, false, nil, true},
+		{"secured same-origin, caller stops", []engine.SecurityRequirement{{key}}, false, stop, false},
+		{"anonymous cross-host", nil, true, nil, true},
+		{"anonymous alternative cross-host", []engine.SecurityRequirement{{}}, true, nil, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			other, otherRec := newServer(t)
+			target := "/final"
+			if tt.cross {
+				target = strings.Replace(other.URL, "127.0.0.1", "localhost", 1) + "/final"
+			}
+			var final *http.Request
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/final" {
+					final = r
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				http.Redirect(w, r, target, http.StatusFound)
+			}))
+			t.Cleanup(srv.Close)
+			c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL), WithHTTPClient(&http.Client{CheckRedirect: tt.check}),
+				WithSecrets(secrets(map[string]string{"k": "s3cr3t"})))
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := c.Do(context.Background(), engine.Call{
+				Operation: engine.Operation{Method: "get", Path: "/start"},
+				Security:  tt.security,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			followed := final != nil || otherRec.count() > 0
+			if followed != tt.wantFinal {
+				t.Fatalf("followed = %v, want %v (result %d %s)", followed, tt.wantFinal, res.Status, res.URL)
+			}
+			if !tt.wantFinal && (res.Status != http.StatusFound || res.URL != srv.URL+"/start") {
+				t.Fatalf("result = %d %s, want the redirect itself", res.Status, res.URL)
+			}
+			if tt.wantFinal && !tt.cross && final.Header.Get("X-Key") != "s3cr3t" {
+				t.Fatalf("same-origin redirect lost the secret: X-Key = %q", final.Header.Get("X-Key"))
+			}
+		})
 	}
 }

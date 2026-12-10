@@ -147,6 +147,9 @@ func (c *Client) Do(ctx context.Context, call engine.Call) (engine.Result, error
 				return engine.Result{}, err
 			}
 		}
+		if len(sec.steps) > 0 || sec.mtlsKey != "" {
+			hc = sameOrigin(hc, req.URL)
+		}
 	}
 	req.commit()
 	resp, err := hc.Do(req.Request)
@@ -169,4 +172,35 @@ func (c *Client) Do(ctx context.Context, call engine.Call) (engine.Result, error
 		ContentType: resp.Header.Get("Content-Type"),
 		URL:         redactedURL(resp.Request.URL.String(), req.redact),
 	}, nil
+}
+
+// sameOrigin returns a copy of hc that does not follow a redirect leaving
+// origin's scheme, host and port: the redirect response is the result.
+// Other redirects keep hc's policy.
+func sameOrigin(hc *http.Client, origin *url.URL) *http.Client {
+	c := *hc
+	c.CheckRedirect = func(r *http.Request, via []*http.Request) error {
+		if !strings.EqualFold(r.URL.Scheme, origin.Scheme) || !strings.EqualFold(r.URL.Hostname(), origin.Hostname()) ||
+			port(r.URL) != port(origin) {
+			return http.ErrUseLastResponse
+		}
+		if hc.CheckRedirect != nil {
+			return hc.CheckRedirect(r, via)
+		}
+		if len(via) >= 10 { // net/http's default policy
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return &c
+}
+
+func port(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return "443"
+	}
+	return "80"
 }
