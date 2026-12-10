@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bckground/go-arazzo/engine"
 )
@@ -533,6 +535,98 @@ workflows:
 	}
 	if !reflect.DeepEqual(call.Parameters, want) {
 		t.Errorf("parameters:\n got %+v\nwant %+v", call.Parameters, want)
+	}
+}
+
+// bomb is a flow mapping whose last entry expands to 10^levels nodes through nested aliases.
+func bomb(levels int) string {
+	parts := []string{"l0: &l0 [" + strings.Repeat("x, ", 9) + "x]"}
+	for i := 1; i < levels; i++ {
+		ref := fmt.Sprintf("*l%d", i-1)
+		parts = append(parts, fmt.Sprintf("l%d: &l%d [%s%s]", i, i, strings.Repeat(ref+", ", 9), ref))
+	}
+	return "{" + strings.Join(parts, ", ") + "}"
+}
+
+func TestCompileYAMLAliases(t *testing.T) {
+	payload := func(v string) string {
+		return head10 + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: addPet
+        requestBody:
+          payload: ` + v + `
+`
+	}
+	inputs := func(v string) string {
+		return head10 + `workflows:
+  - workflowId: w
+    inputs: ` + v + `
+    steps:
+      - {stepId: a, operationId: loginUser}
+`
+	}
+	tests := []struct {
+		name    string
+		src     string
+		finding engine.Finding // zero: compiles
+	}{
+		{"payload cycle", payload("&x {name: *x}"), engine.Finding{Workflow: "w", Step: "a", Field: "requestBody.payload"}},
+		{"payload expansion", payload(bomb(7)), engine.Finding{Workflow: "w", Step: "a", Field: "requestBody.payload"}},
+		{"payload reuse", payload("{a: &n {k: 1}, b: *n, c: [*n, *n]}"), engine.Finding{}},
+		// The library's validation expands inputs schemas itself, so a cycle
+		// overflows its stack and a larger document costs it seconds.
+		{"inputs expansion", inputs("{type: object, x-bomb: " + bomb(5) + "}"), engine.Finding{Workflow: "w", Field: "inputs"}},
+		{"inputs reuse", inputs("{type: object, properties: {a: &str {type: string}, b: *str}}"), engine.Finding{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := inlineDoc(t, tt.src)
+			done := make(chan error, 1)
+			go func() {
+				_, err := engine.Compile(context.Background(), doc, "w", testConfig)
+				done <- err
+			}()
+			var err error
+			select {
+			case err = <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("Compile did not return within 5s")
+			}
+			if tt.finding == (engine.Finding{}) {
+				if err != nil {
+					t.Fatalf("Compile: %v", err)
+				}
+				return
+			}
+			var ce *engine.CompileError
+			if !errors.As(err, &ce) || !hasFinding(ce, tt.finding) {
+				t.Fatalf("err = %v, want finding at %+v", err, tt.finding)
+			}
+		})
+	}
+}
+
+func TestCompileYAMLAliasValues(t *testing.T) {
+	doc := inlineDoc(t, head10+`workflows:
+  - workflowId: w
+    inputs: {type: object, properties: {a: &str {type: string}, b: *str}}
+    steps:
+      - stepId: a
+        operationId: addPet
+        requestBody:
+          payload: {a: &n {k: 1}, b: *n}
+`)
+	w := compile(t, doc, "w")
+	call := firstCall(t, w, map[string]any{"a": "x", "b": "y"})
+	want := map[string]any{"a": map[string]any{"k": json.Number("1")}, "b": map[string]any{"k": json.Number("1")}}
+	if !reflect.DeepEqual(call.Body.Payload, want) {
+		t.Errorf("payload = %#v, want %#v", call.Body.Payload, want)
+	}
+	var ie *engine.InputError
+	if _, err := w.Start(map[string]any{"b": json.Number("1")}); !errors.As(err, &ie) {
+		t.Errorf("Start with non-string b = %v, want *InputError", err)
 	}
 }
 

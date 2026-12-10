@@ -11,24 +11,46 @@ import (
 
 var jsonNumberRe = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
 
+// maxValueNodes caps the nodes converted for one value, counting an alias's
+// nodes each time it is expanded.
+const maxValueNodes = 100_000
+
 // nodeValue converts a YAML node into the JSON data model. Number literals
-// that are valid JSON keep their exact text.
+// that are valid JSON keep their exact text. An alias to an enclosing node,
+// or more than maxValueNodes nodes, is an error.
 func nodeValue(n *yaml.Node) (any, error) {
+	return (&converter{open: map[*yaml.Node]bool{}}).value(n)
+}
+
+type converter struct {
+	nodes int
+	open  map[*yaml.Node]bool // nodes being converted
+}
+
+func (c *converter) value(n *yaml.Node) (any, error) {
+	if c.nodes++; c.nodes > maxValueNodes {
+		return nil, fmt.Errorf("line %d: value exceeds %d YAML nodes", n.Line, maxValueNodes)
+	}
 	switch n.Kind {
 	case yaml.DocumentNode:
 		if len(n.Content) == 0 {
 			return nil, nil
 		}
-		return nodeValue(n.Content[0])
+		return c.value(n.Content[0])
 	case yaml.AliasNode:
 		if n.Alias == nil {
 			return nil, nil
 		}
-		return nodeValue(n.Alias)
+		if c.open[n.Alias] {
+			return nil, fmt.Errorf("line %d: YAML alias %q refers to an enclosing node", n.Line, n.Value)
+		}
+		return c.value(n.Alias)
 	case yaml.SequenceNode:
+		c.open[n] = true
+		defer delete(c.open, n)
 		out := make([]any, len(n.Content))
-		for i, c := range n.Content {
-			v, err := nodeValue(c)
+		for i, e := range n.Content {
+			v, err := c.value(e)
 			if err != nil {
 				return nil, err
 			}
@@ -36,9 +58,11 @@ func nodeValue(n *yaml.Node) (any, error) {
 		}
 		return out, nil
 	case yaml.MappingNode:
+		c.open[n] = true
+		defer delete(c.open, n)
 		out := make(map[string]any, len(n.Content)/2)
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			v, err := nodeValue(n.Content[i+1])
+			v, err := c.value(n.Content[i+1])
 			if err != nil {
 				return nil, err
 			}
