@@ -90,7 +90,7 @@ func newAPI(t *testing.T) *api {
 }
 
 // workflow loads the fixtures from disk and compiles the adopt workflow.
-func workflow(t *testing.T, a *api) (*engine.Workflow, engine.Clients) {
+func workflow(t *testing.T, a *api, maxRetryDelay time.Duration) (*engine.Workflow, engine.Clients) {
 	t.Helper()
 	ctx := context.Background()
 	path, err := filepath.Abs(filepath.Join("testdata", "adopt.arazzo.yaml"))
@@ -110,7 +110,7 @@ func workflow(t *testing.T, a *api) (*engine.Workflow, engine.Clients) {
 		t.Fatal(errs)
 	}
 	w, err := engine.Compile(ctx, engine.Document{Arazzo: doc, Sources: sources}, "adopt",
-		engine.Config{MaxRetryDelay: 50 * time.Millisecond})
+		engine.Config{MaxRetryDelay: maxRetryDelay})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,6 +158,14 @@ func wantCounts() map[string]int {
 	return map[string]int{"GET /owners/42/pets": 1, "POST /pets/7/adoptions": 2, "GET /adoptions/a-1": 1}
 }
 
+// noSecretRaw fails if res.Body holds the key; JSON encoding would hide it in base64.
+func noSecretRaw(t *testing.T, res engine.Result) {
+	t.Helper()
+	if bytes.Contains(res.Body, []byte(apiKey)) {
+		t.Errorf("secret leaked in body: %s", res.Body)
+	}
+}
+
 func noSecret(t *testing.T, v any) {
 	t.Helper()
 	b, err := json.Marshal(v)
@@ -171,7 +179,7 @@ func noSecret(t *testing.T, v any) {
 
 func TestEndToEndRun(t *testing.T) {
 	a := newAPI(t)
-	w, clients := workflow(t, a)
+	w, clients := workflow(t, a, 50*time.Millisecond)
 	rec := &recorder{Client: clients["adoptions"]}
 	exec, err := w.Bind(engine.Clients{"adoptions": rec})
 	if err != nil {
@@ -191,24 +199,34 @@ func TestEndToEndRun(t *testing.T) {
 		t.Errorf("requests = %v, want %v", a.counts, wantCounts())
 	}
 	// Retry-After: 1 is clamped to 50ms.
-	if elapsed < 50*time.Millisecond || elapsed > 900*time.Millisecond {
+	if elapsed < 50*time.Millisecond || elapsed > 500*time.Millisecond {
 		t.Errorf("elapsed %v, want clamped retry delay of 50ms", elapsed)
 	}
 	if rec.calls != 4 {
 		t.Errorf("calls = %d, want 4", rec.calls)
 	}
 	noSecret(t, rec.seen)
+	for _, v := range rec.seen {
+		if r, ok := v.(engine.Result); ok {
+			noSecretRaw(t, r)
+		}
+	}
 	noSecret(t, out)
 	for _, v := range rec.seen {
-		if c, ok := v.(engine.Call); ok && len(c.Security) != 1 {
-			t.Errorf("call %d security = %v, want one alternative naming the scheme", c.Seq, c.Security)
+		c, ok := v.(engine.Call)
+		if !ok {
+			continue
+		}
+		want := []engine.SecurityRequirement{{{Key: "api_key", Type: "apiKey", In: "header", Name: "X-API-Key"}}}
+		if !reflect.DeepEqual(c.Security, want) {
+			t.Errorf("call %d security = %+v, want %+v", c.Seq, c.Security, want)
 		}
 	}
 }
 
 func TestEndToEndReplay(t *testing.T) {
 	plain := newAPI(t)
-	w, clients := workflow(t, plain)
+	w, clients := workflow(t, plain, 50*time.Millisecond)
 	exec, err := w.Bind(clients)
 	if err != nil {
 		t.Fatal(err)
@@ -219,7 +237,7 @@ func TestEndToEndReplay(t *testing.T) {
 	}
 
 	a := newAPI(t)
-	w, clients = workflow(t, a)
+	w, clients = workflow(t, a, 2*time.Second)
 	if _, err := w.Bind(clients); err != nil {
 		t.Fatal(err)
 	}
@@ -247,15 +265,19 @@ func TestEndToEndReplay(t *testing.T) {
 	if !reflect.DeepEqual(a.counts, wantCounts()) {
 		t.Errorf("requests = %v, want %v", a.counts, wantCounts())
 	}
-	if got := eng.Slept(); got != 50*time.Millisecond {
-		t.Errorf("slept %v, want clamped 50ms", got)
+	if got := eng.Slept(); got != time.Second {
+		t.Errorf("slept %v, want 1s: Retry-After, not retryAfter (30s) and not clamped", got)
 	}
 	calls := 0
 	for _, ev := range eng.History() {
 		if ev.Kind != replay.Scheduled {
 			continue
 		}
-		if bytes.Contains(ev.Command, []byte(`"duration"`)) {
+		var c engine.Call
+		if err := json.Unmarshal(ev.Command, &c); err != nil {
+			t.Fatal(err)
+		}
+		if c.Source == "" { // a Sleep has no source
 			continue
 		}
 		calls++
@@ -267,5 +289,10 @@ func TestEndToEndReplay(t *testing.T) {
 		t.Errorf("scheduled calls = %d, want 4", calls)
 	}
 	noSecret(t, eng.History())
+	for _, ev := range eng.History() {
+		if ev.Result != nil {
+			noSecretRaw(t, *ev.Result)
+		}
+	}
 	noSecret(t, out)
 }
