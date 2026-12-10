@@ -1,3 +1,9 @@
+[settings]
+env_shell_expand = true
+
+[env]
+_.file = [".env", "local.env"]
+
 [tools]
 go = "1.27.4"
 golangci-lint = "2.15.0"
