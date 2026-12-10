@@ -20,3 +20,22 @@ workflows:
             type: jsonpath
     outputs:
       rate: $steps.c.outputs.rate
+  - workflowId: entry
+    dependsOn: [setup]
+    steps:
+      - stepId: e
+        operationId: loginUser
+        dependsOn: [$workflows.setup.steps.t]
+      - stepId: sub
+        workflowId: helper
+        onSuccess:
+          - {name: away, type: goto, workflowId: finish}
+  - workflowId: setup
+    steps:
+      - {stepId: t, operationId: loginUser}
+  - workflowId: helper
+    steps:
+      - {stepId: h, operationId: loginUser}
+  - workflowId: finish
+    steps:
+      - {stepId: f, operationId: loginUser}

@@ -331,6 +331,11 @@ var scenarios = []scenario{
 		fails: engine.FailureCriteria,
 	},
 	{
+		name: "imports: bare references resolve within the imported document", fixture: "imports.arazzo.yaml", workflow: "local",
+		results: []engine.Result{jsonResult(200, `{}`), jsonResult(200, `{}`), jsonResult(200, `{}`), jsonResult(200, `{}`)},
+		trace:   []string{"billing/tax/setup/t#1", "billing/tax/entry/e#1", "billing/tax/helper/h#1", "billing/tax/finish/f#1"},
+	},
+	{
 		name: "imports: step dependency on an imported workflow that has not run", fixture: "imports.arazzo.yaml", workflow: "orphan",
 		results: []engine.Result{jsonResult(200, `{}`)},
 		trace:   []string{"setup/s#1"}, fails: engine.FailureDependency,

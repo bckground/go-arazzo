@@ -50,3 +50,7 @@ workflows:
       - stepId: o
         operationId: loginUser
         dependsOn: [$sourceDescriptions.billing.setup.steps.s]
+  - workflowId: local
+    steps:
+      - stepId: l
+        workflowId: $sourceDescriptions.billing.taxEntry

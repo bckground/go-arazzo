@@ -52,3 +52,7 @@ workflows:
           status: $statusCode
     outputs:
       refunded: $steps.r.outputs.status
+  - workflowId: taxEntry
+    steps:
+      - stepId: x
+        workflowId: $sourceDescriptions.tax.entry
