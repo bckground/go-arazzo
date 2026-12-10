@@ -57,7 +57,9 @@ func (c *Client) mutualTLSClient(key string) (*http.Client, error) {
 		return nil, err
 	}
 	t := base.Clone()
-	t.TLSNextProto = nil // no pool shared with an external HTTP/2 implementation
+	if len(t.TLSNextProto) > 0 {
+		t.TLSNextProto = nil // no pool shared with an external HTTP/2 implementation; an empty map (HTTP/2 off) stays
+	}
 	cfg := t.TLSClientConfig
 	if cfg == nil {
 		cfg = &tls.Config{}

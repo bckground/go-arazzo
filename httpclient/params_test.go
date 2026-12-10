@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/bckground/go-arazzo/engine"
@@ -155,5 +156,57 @@ func TestQuerystringAndMissingPathParameter(t *testing.T) {
 	_, err = c.Do(context.Background(), engine.Call{Kind: engine.KindHTTP, Operation: engine.Operation{Method: "get", Path: "/s/{id}"}})
 	if err == nil {
 		t.Fatal("want error for missing path parameter")
+	}
+}
+
+func TestAdditionalOperationParameters(t *testing.T) {
+	srv, rec := newServer(t)
+	doc := `
+openapi: 3.2.0
+info: {title: t, version: "1"}
+paths:
+  /p:
+    additionalOperations:
+      QUERY:
+        parameters: [{name: q, in: query, explode: false}]
+`
+	c, err := New(parseDoc(t, doc), WithBaseURL(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Do(context.Background(), engine.Call{
+		Kind:       engine.KindHTTP,
+		Operation:  engine.Operation{Method: "QUERY", Path: "/p"},
+		Parameters: []engine.Parameter{{Name: "q", In: "query", Value: arr}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := rec.last(t)
+	if req.Method != "QUERY" || req.URL.RawQuery != "q=a,b%20c,3" {
+		t.Fatalf("request = %s ?%s", req.Method, req.URL.RawQuery)
+	}
+}
+
+func TestQuerystringMustBeAString(t *testing.T) {
+	for _, v := range []any{json.Number("1"), map[string]any{"a": "1"}, []any{"a=1"}, true, nil} {
+		t.Run(fmt.Sprintf("%T", v), func(t *testing.T) {
+			srv, rec := newServer(t)
+			c, err := New(parseDoc(t, emptyDoc), WithBaseURL(srv.URL))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = c.Do(context.Background(), engine.Call{
+				Kind:       engine.KindHTTP,
+				Operation:  engine.Operation{Method: "get", Path: "/s"},
+				Parameters: []engine.Parameter{{Name: "qs", In: "querystring", Value: v}},
+			})
+			if err == nil || !strings.Contains(err.Error(), "querystring") {
+				t.Fatalf("err = %v, want a querystring error", err)
+			}
+			if rec.count() != 0 {
+				t.Fatal("request was sent")
+			}
+		})
 	}
 }

@@ -73,6 +73,27 @@ func TestDoResult(t *testing.T) {
 	}
 }
 
+func TestResultURLDropsUserinfo(t *testing.T) {
+	srv, _ := newServer(t)
+	c, err := New(parseDoc(t, emptyDoc), WithBaseURL(strings.Replace(srv.URL, "://", "://ada:hunter2@", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := engine.Call{Kind: engine.KindHTTP, Operation: engine.Operation{Method: "get", Path: "/p"}}
+	res, err := c.Do(context.Background(), call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := srv.URL + "/p"; res.URL != want {
+		t.Errorf("URL = %q, want %q", res.URL, want)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := c.Do(ctx, call); err == nil || strings.Contains(err.Error(), "ada") {
+		t.Errorf("err = %v, want an error without userinfo", err)
+	}
+}
+
 func TestDoRejectsNonHTTPKinds(t *testing.T) {
 	for _, kind := range []engine.CallKind{engine.KindSend, engine.KindReceive, ""} {
 		t.Run(string(kind), func(t *testing.T) {

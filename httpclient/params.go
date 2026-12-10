@@ -55,7 +55,11 @@ func (c *Client) buildRequest(ctx context.Context, call engine.Call) (*request, 
 		switch p.In {
 		case "path":
 		case "querystring":
-			r.querystring = scalar(p.Value)
+			qs, ok := p.Value.(string)
+			if !ok {
+				return nil, fmt.Errorf("httpclient: querystring parameter %q: want a string, got %T", p.Name, p.Value)
+			}
+			r.querystring = qs
 		case "query":
 			r.query = append(r.query, serializeForm(p.Name, p.Value, style(def, "form"), explode(def, "form"))...)
 		case "cookie":
@@ -82,7 +86,8 @@ func paramKey(in, name string) string {
 
 type defKey struct{ name, in string }
 
-// parameterDefs returns the document's parameter definitions for op; operation level overrides path level.
+// parameterDefs returns the document's parameter definitions for op, a fixed
+// or additional operation; operation level overrides path level.
 func (c *Client) parameterDefs(op engine.Operation) map[defKey]*openapi.Parameter {
 	defs := map[defKey]*openapi.Parameter{}
 	paths := c.doc.GetPaths()
@@ -105,7 +110,11 @@ func (c *Client) parameterDefs(op engine.Operation) map[defKey]*openapi.Paramete
 		}
 	}
 	add(item.GetParameters())
-	if o := item.GetOperation(openapi.HTTPMethod(strings.ToLower(op.Method))); o != nil {
+	o := item.GetOperation(openapi.HTTPMethod(strings.ToLower(op.Method)))
+	if o == nil {
+		o, _ = item.GetAdditionalOperations().Get(op.Method)
+	}
+	if o != nil {
 		add(o.GetParameters())
 	}
 	return defs
@@ -323,13 +332,14 @@ func queryHas(raw, name string) bool {
 	return false
 }
 
-// redactedURL replaces the values of the named query parameters with REDACTED.
+// redactedURL drops the userinfo and replaces the values of the named query parameters with REDACTED.
 func redactedURL(raw string, names []string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		raw, _, _ = strings.Cut(raw, "?")
 		return raw
 	}
+	u.User = nil
 	frags := strings.Split(u.RawQuery, "&")
 	for i, frag := range frags {
 		k, _, _ := strings.Cut(frag, "=")

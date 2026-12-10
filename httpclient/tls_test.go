@@ -334,18 +334,36 @@ func TestMutualTLSIgnoresBaseTransportCertificates(t *testing.T) {
 	}
 }
 
-func TestMutualTLSCloneDropsExternalHTTP2(t *testing.T) {
-	base := &http.Transport{TLSNextProto: map[string]func(string, *tls.Conn) http.RoundTripper{}}
-	c, err := New(parseDoc(t, mtlsDoc), WithBaseURL("https://x.test"), WithHTTPClient(&http.Client{Transport: base}))
-	if err != nil {
-		t.Fatal(err)
+// TestMutualTLSCloneTLSNextProto: the clone drops an external HTTP/2
+// implementation and keeps the empty map that disables HTTP/2.
+func TestMutualTLSCloneTLSNextProto(t *testing.T) {
+	type protos = map[string]func(string, *tls.Conn) http.RoundTripper
+	external := protos{"h2": func(string, *tls.Conn) http.RoundTripper { return nil }}
+	tests := []struct {
+		name      string
+		base      protos
+		wantEmpty bool // a non-nil, empty map; else nil
+	}{
+		{"nil", nil, false},
+		{"empty", protos{}, true},
+		{"external", external, false},
 	}
-	m, err := c.mutualTLSClient("mtls")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if m.Transport.(*http.Transport).TLSNextProto != nil {
-		t.Fatal("clone keeps TLSNextProto")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			base := &http.Transport{TLSNextProto: tt.base}
+			c, err := New(parseDoc(t, mtlsDoc), WithBaseURL("https://x.test"), WithHTTPClient(&http.Client{Transport: base}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			m, err := c.mutualTLSClient("mtls")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := m.Transport.(*http.Transport).TLSNextProto
+			if (got != nil) != tt.wantEmpty || len(got) != 0 {
+				t.Fatalf("TLSNextProto = %v, want empty %v", got, tt.wantEmpty)
+			}
+		})
 	}
 }
 
