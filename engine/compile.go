@@ -7,7 +7,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/bckground/go-arazzo/internal/expr"
 	"github.com/speakeasy-api/openapi/arazzo"
@@ -15,9 +14,10 @@ import (
 	"github.com/speakeasy-api/openapi/validation"
 )
 
-// compileMu serialises Compile calls: the library's validation and
+// compileSlot serialises Compile calls: the library's validation and
 // serialisation write to the caller's documents while compilation reads them.
-var compileMu sync.Mutex
+// A one-slot semaphore, so a waiting call can give up when its context ends.
+var compileSlot = make(chan struct{}, 1)
 
 // Compile analyses the named workflow of doc.Arazzo and every workflow it can
 // reach. The result is immutable and safe for concurrent use. Compile calls
@@ -29,8 +29,12 @@ func Compile(ctx context.Context, doc Document, workflowID string, cfg Config) (
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	compileMu.Lock()
-	defer compileMu.Unlock()
+	select {
+	case compileSlot <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-compileSlot }()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
