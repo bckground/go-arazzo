@@ -36,10 +36,10 @@ jobs:
           filters: ".github/file-filters.yml"
 
   all:
-    name: "all@blacksmith-8vcpu-arm"
+    name: "all@blacksmith-2vcpu-ubuntu-2604-arm"
     needs: "files-changed"
     if: ${{ needs.files-changed.outputs.application == 'true' }}
-    runs-on: "blacksmith-8vcpu-ubuntu-2604-arm"
+    runs-on: "blacksmith-2vcpu-ubuntu-2604-arm"
     timeout-minutes: 25
     permissions:
       checks: "write"
