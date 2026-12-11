@@ -7,7 +7,7 @@ This file provides guidance to coding agents when working with code in this repo
 Run Go through mise, which pins the toolchain: `mise exec -- go …`. Tasks are in `mise.toml`.
 
 ```sh
-mise run test                                             # go test -race ./...  (engine takes ~20 s)
+mise run test                                             # go test -race ./...  (engine takes ~7 s)
 mise exec -- go test -race -run 'TestReplay/<scenario name>' ./engine   # one replay scenario
 mise exec -- go test -race -run TestRetryDelay ./engine   # one test
 mise run lint
@@ -66,9 +66,9 @@ rulings there.
 ## Testing
 
 - Engine behaviour is proven by the `scenarios` table in `engine/replay_test.go`. Each row runs through
-  `internal/replay` with a crash after every event, snapshot/restore at every answer, ten separately compiled runs,
-  every completion order of concurrent effects, and stale-delivery checks. A new engine behaviour is a new row
-  (fixture in `engine/testdata/`, or inline `src`).
+  `internal/replay` with a crash after every event, snapshot/restore at every answer, ten fresh runs of a separately
+  compiled copy, every completion order of concurrent effects, and stale-delivery checks. A new engine behaviour is a
+  new row (fixture in `engine/testdata/`, or inline `src`).
 - Shared helpers: `loadDoc`, `inlineDoc`, `compile`, `drive`, `trace` (`engine/helpers_test.go`) and
   `newScriptClient`, `jsonResult` (`engine/testclient_test.go`).
 - `e2e_test.go` wires real files, the compiler and `httpclient` against an `httptest.Server`.
