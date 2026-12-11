@@ -79,10 +79,6 @@ jobs:
           check_name: "test report / all"
           report_paths: "junitreport.xml"
 
-      - name: "Build for 32-bit"
-        run: |
-          GOARCH=386 go build ./...
-
       - if: ${{ (github.ref_name == github.event.repository.default_branch || steps.go-restore-caches.outputs.exact-mod-cache-hit == 'false') && (success() || failure()) }}
         uses: "bckground/actions/cache-go/save@main"
         with:

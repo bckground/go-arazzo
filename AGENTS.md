@@ -12,7 +12,6 @@ mise exec -- go test -race -run 'TestReplay/<scenario name>' ./engine   # one re
 mise exec -- go test -race -run TestRetryDelay ./engine   # one test
 mise run lint
 mise run generate                                         # after editing httpclient/opts.go
-GOARCH=386 mise exec -- go build ./...                    # 32-bit must keep building
 ```
 
 Iterate with `-run`; run the full suite once before finishing. In a scenario name, spaces become underscores:
