@@ -1,3 +1,9 @@
+[settings]
+env_shell_expand = true
+
+[env]
+_.file = [".env.ci"]
+
 [tools]
 "go:github.com/reviewdog/reviewdog/cmd/reviewdog" = "0.21.0"
 "go:gotest.tools/gotestsum" = "1.13.0"

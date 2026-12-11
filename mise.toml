@@ -2,7 +2,8 @@
 env_shell_expand = true
 
 [env]
-_.file = [".env", "local.env"]
+# Add whatever env vars you want to local.env as it's git-ignored.
+_.file = ["local.env"]
 
 [tools]
 go = "1.27.4"
