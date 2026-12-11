@@ -6,3 +6,8 @@ lockfile_version = 5
 version = "0.21.0"
 backend = "go:github.com/reviewdog/reviewdog/cmd/reviewdog"
 specifiers = ["0.21.0"]
+
+[[tools."go:gotest.tools/gotestsum"]]
+version = "1.13.0"
+backend = "go:gotest.tools/gotestsum"
+specifiers = ["1.13.0"]

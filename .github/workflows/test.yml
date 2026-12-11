@@ -70,7 +70,14 @@ jobs:
 
       - name: "Run all tests"
         run: |
-          mise run test
+          gotestsum --junitfile junitreport.xml -- -race ./...
+
+      - name: "Publish test report"
+        uses: "mikepenz/action-junit-report@6ef3fdcfcd5f0b5d14df3e659ef19b8c6820f93d" # v6.6.1
+        if: ${{ success() || failure() }}
+        with:
+          check_name: "test report / all"
+          report_paths: "junitreport.xml"
 
       - name: "Build for 32-bit"
         run: |
