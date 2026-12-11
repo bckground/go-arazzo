@@ -70,7 +70,7 @@ jobs:
 
       - name: "Run all tests"
         run: |
-          gotestsum --junitfile junitreport.xml -- -race ./...
+          gotestsum --junitfile junitreport.xml -- -race -count=1 ./...
 
       - name: "Publish test report"
         uses: "mikepenz/action-junit-report@6ef3fdcfcd5f0b5d14df3e659ef19b8c6820f93d" # v6.6.1
