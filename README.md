@@ -1,5 +1,7 @@
 # go-arazzo
 
+[![CI](https://github.com/bckground/go-arazzo/actions/workflows/ci-cd-main.yml/badge.svg)](https://github.com/bckground/go-arazzo/actions/workflows/ci-cd-main.yml)
+
 Executes [Arazzo](https://spec.openapis.org/arazzo/latest.html) 1.0 and 1.1 workflows in Go.
 
 - **Deterministic.** The engine is a state machine. It emits calls and sleeps, and consumes their results. It does no
