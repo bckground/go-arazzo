@@ -39,7 +39,7 @@ jobs:
     name: "golangci-lint"
     needs: "files-changed"
     if: ${{ needs.files-changed.outputs.application == 'true' }}
-    runs-on: "blacksmith-8vcpu-ubuntu-2604-arm"
+    runs-on: "blacksmith-2vcpu-ubuntu-2604-arm"
     timeout-minutes: 15
     permissions:
       checks: "write"
