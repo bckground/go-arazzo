@@ -10,6 +10,7 @@ import (
 )
 
 func TestSubworkflow(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		inputs  map[string]any
@@ -75,6 +76,7 @@ func TestSubworkflow(t *testing.T) {
 }
 
 func TestSubworkflowCall(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "subworkflow.arazzo.yaml"), "top")
 	want := engine.Call{
 		Seq: 1, Workflow: "bottom", Step: "greet", Attempt: 1, Source: "petstore", Kind: engine.KindHTTP,
@@ -87,6 +89,7 @@ func TestSubworkflowCall(t *testing.T) {
 }
 
 func TestRecursiveSubworkflow(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head10+`workflows:
   - workflowId: w
     steps:

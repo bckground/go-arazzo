@@ -10,6 +10,7 @@ import (
 )
 
 func TestCompileConcurrently(t *testing.T) {
+	t.Parallel()
 	doc := loadDoc(t, "imports.arazzo.yaml")
 	ids := []string{"checkout", "setup", "orphan", "local"}
 	want := map[string][]engine.Requirement{}
@@ -36,6 +37,7 @@ func TestCompileConcurrently(t *testing.T) {
 // TestRunWhileCompiling runs machines of a compiled workflow while other
 // goroutines compile the same document.
 func TestRunWhileCompiling(t *testing.T) {
+	t.Parallel()
 	doc := loadDoc(t, "imports.arazzo.yaml")
 	w := compile(t, doc, "setup")
 	var wg sync.WaitGroup

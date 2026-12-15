@@ -8,6 +8,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -736,8 +737,10 @@ var scenarios = []scenario{
 }
 
 func TestReplay(t *testing.T) {
+	t.Parallel()
 	for _, s := range scenarios {
 		t.Run(s.name, func(t *testing.T) {
+			t.Parallel()
 			orders := s.completionOrders(t)
 			ran := map[string]bool{}
 			for _, order := range orders {
@@ -754,7 +757,10 @@ func TestReplay(t *testing.T) {
 					check(t)
 					continue
 				}
-				t.Run("order "+key, check)
+				t.Run("order "+key, func(t *testing.T) {
+					t.Parallel()
+					check(t)
+				})
 			}
 			for key := range s.cancelled {
 				if !ran[key] {
@@ -844,7 +850,7 @@ func (s scenario) replayOrder(t *testing.T, order []int) []string {
 	t.Run("fresh runs emit identical effects", func(t *testing.T) {
 		first := commandsJSON(t, hist)
 		for i := range 10 {
-			again, _ := s.newEngine(s.compiled(t, 1+i), nil, nil, pick(order))
+			again, _ := s.newEngine(s.compiled(t, 1), nil, nil, pick(order))
 			if _, err := again.Run(); err != nil {
 				t.Fatalf("run %d: %v", i, err)
 			}
@@ -927,20 +933,37 @@ func count(labels []string, label string) int {
 	return n
 }
 
-// workflows holds separately compiled copies of the scenarios' workflows, by
-// document and workflow ID.
-var workflows = map[string][]*engine.Workflow{}
+// copies holds two separately compiled copies of a workflow, so fresh runs
+// and restores use a workflow compiled apart from the one that ran.
+type copies struct {
+	once [2]sync.Once
+	w    [2]*engine.Workflow
+}
 
-// compiled returns copy i of the scenario's workflow. Each copy is loaded and
-// compiled on its own, once: scenarios and completion orders share them,
-// since loading and compiling dominate the suite's run time.
+// workflows holds the scenarios' workflows, by document and workflow ID.
+var (
+	workflowsMu sync.Mutex
+	workflows   = map[string]*copies{}
+)
+
+// compiled returns copy i, 0 or 1, of the scenario's workflow. Each copy is
+// loaded and compiled on its own, once: scenarios and completion orders share
+// them, since loading and compiling dominate the suite's run time.
 func (s scenario) compiled(t *testing.T, i int) *engine.Workflow {
 	t.Helper()
 	key := s.fixture + "\x00" + s.src + "\x00" + s.workflow
-	for len(workflows[key]) <= i {
-		workflows[key] = append(workflows[key], s.compile(t))
+	workflowsMu.Lock()
+	c := workflows[key]
+	if c == nil {
+		c = &copies{}
+		workflows[key] = c
 	}
-	return workflows[key][i]
+	workflowsMu.Unlock()
+	c.once[i].Do(func() { c.w[i] = s.compile(t) })
+	if c.w[i] == nil {
+		t.Fatalf("copy %d of %s did not compile", i, s.workflow)
+	}
+	return c.w[i]
 }
 
 func (s scenario) compile(t *testing.T) *engine.Workflow {

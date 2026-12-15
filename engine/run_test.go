@@ -26,6 +26,7 @@ func petExecutable(t *testing.T, client engine.Client) *engine.Executable {
 }
 
 func TestRunSuccess(t *testing.T) {
+	t.Parallel()
 	client := newScriptClient(reply{res: jsonResult(200, `"tok"`)}, reply{res: jsonResult(200, `[]`)})
 	out, err := petExecutable(t, client).Run(context.Background(), petInputs)
 	if err != nil {
@@ -41,6 +42,7 @@ func TestRunSuccess(t *testing.T) {
 }
 
 func TestRunFailure(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		reply   reply
@@ -66,6 +68,7 @@ func TestRunFailure(t *testing.T) {
 }
 
 func TestRunInputError(t *testing.T) {
+	t.Parallel()
 	client := newScriptClient()
 	_, err := petExecutable(t, client).Run(context.Background(), nil)
 	var ie *engine.InputError
@@ -78,6 +81,7 @@ func TestRunInputError(t *testing.T) {
 }
 
 func TestStartRejectsInvalidNumber(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "pet-1.0.arazzo.yaml"), "loginUserAndRetrievePet")
 	inputs := maps.Clone(petInputs)
 	inputs["extra"] = json.Number("abc")
@@ -88,6 +92,7 @@ func TestStartRejectsInvalidNumber(t *testing.T) {
 }
 
 func TestBindMissingClients(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, `arazzo: 1.0.1
 info: {title: t, version: "1"}
 sourceDescriptions:
@@ -133,6 +138,7 @@ workflows:
 }
 
 func TestRunContextCancelled(t *testing.T) {
+	t.Parallel()
 	client := newScriptClient(reply{block: true})
 	client.started = make(chan engine.Call, 1)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -155,6 +161,7 @@ func TestRunContextCancelled(t *testing.T) {
 }
 
 func TestRunCallTimeout(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head11+`workflows:
   - workflowId: w
     steps:
@@ -179,6 +186,7 @@ func TestRunCallTimeout(t *testing.T) {
 }
 
 func TestRunLateResultAfterTimeout(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head11+`workflows:
   - workflowId: w
     steps:
@@ -200,6 +208,7 @@ func TestRunLateResultAfterTimeout(t *testing.T) {
 }
 
 func TestRunCancelledStartsNothing(t *testing.T) {
+	t.Parallel()
 	client := newScriptClient()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -213,6 +222,7 @@ func TestRunCancelledStartsNothing(t *testing.T) {
 }
 
 func TestRunDeterminism(t *testing.T) {
+	t.Parallel()
 	run := func() string {
 		client := newScriptClient(
 			reply{res: jsonResult(200, `"tok"`)},
@@ -233,6 +243,7 @@ func TestRunDeterminism(t *testing.T) {
 }
 
 func TestWorkflowConcurrentUse(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "pet-1.1.arazzo.yaml"), "loginUserAndBuyPet")
 	errs := make(chan error, 8)
 	for range 8 {
@@ -276,6 +287,7 @@ func retryExecutable(t *testing.T, retryAfter string, client engine.Client) *eng
 }
 
 func TestRunSleep(t *testing.T) {
+	t.Parallel()
 	client := newScriptClient(reply{res: jsonResult(503, `{}`)}, reply{res: jsonResult(200, `{}`)})
 	e := retryExecutable(t, "0.02", client)
 	synctest.Test(t, func(t *testing.T) {
@@ -294,6 +306,7 @@ func TestRunSleep(t *testing.T) {
 }
 
 func TestRunCancelledDuringSleep(t *testing.T) {
+	t.Parallel()
 	client := newScriptClient(reply{res: jsonResult(503, `{}`)})
 	e := retryExecutable(t, "30", client)
 	synctest.Test(t, func(t *testing.T) {
@@ -337,6 +350,7 @@ func asyncExecutable(t *testing.T, workflow string, clients engine.Clients) *eng
 
 // TestRunConcurrentReceives: each receive answers only once both have started.
 func TestRunConcurrentReceives(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var started sync.WaitGroup
@@ -376,6 +390,7 @@ func TestRunConcurrentReceives(t *testing.T) {
 // TestRunCancelsLeftEffects: goto workflowId cancels the in-flight receive
 // while the run goes on; the next call answers only once that happened.
 func TestRunCancelsLeftEffects(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cancelled := make(chan error, 1)

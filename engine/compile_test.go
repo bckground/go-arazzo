@@ -28,6 +28,7 @@ sourceDescriptions:
 `
 
 func TestCompileConfig(t *testing.T) {
+	t.Parallel()
 	doc := loadDoc(t, "pet-1.0.arazzo.yaml")
 	for _, cfg := range []engine.Config{{}, {MaxRetryDelay: -1}} {
 		_, err := engine.Compile(context.Background(), doc, "loginUserAndRetrievePet", cfg)
@@ -39,6 +40,7 @@ func TestCompileConfig(t *testing.T) {
 }
 
 func TestCompileErrors(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		src         string
@@ -360,6 +362,7 @@ func hasFinding(ce *engine.CompileError, want engine.Finding) bool {
 }
 
 func TestCompileIgnoresUnreachableWorkflows(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head10+`workflows:
   - workflowId: w
     steps:
@@ -377,6 +380,7 @@ func TestCompileIgnoresUnreachableWorkflows(t *testing.T) {
 }
 
 func TestRequirementsClosure(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "requirements.arazzo.yaml"), "root")
 	var got []string
 	for _, r := range w.Requirements() {
@@ -393,6 +397,7 @@ func TestRequirementsClosure(t *testing.T) {
 }
 
 func TestRequirements(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, `arazzo: 1.0.1
 info: {title: t, version: "1"}
 sourceDescriptions:
@@ -435,6 +440,7 @@ workflows:
 }
 
 func TestRequirementsNoSecurity(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head10+`workflows:
   - workflowId: w
     steps:
@@ -447,6 +453,7 @@ func TestRequirementsNoSecurity(t *testing.T) {
 }
 
 func TestCallSecurity(t *testing.T) {
+	t.Parallel()
 	apiKey := engine.SecurityScheme{Key: "api_key", Type: "apiKey", In: "header", Name: "api_key"}
 	tests := []struct {
 		operation, params string
@@ -481,6 +488,7 @@ func TestCallSecurity(t *testing.T) {
 }
 
 func TestOperationResolution(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, target, params string
 		want                 engine.Operation
@@ -524,6 +532,7 @@ func TestOperationResolution(t *testing.T) {
 }
 
 func TestParameterMerge(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head10+`components:
   parameters:
     page: {name: page, in: query, value: 1}
@@ -574,6 +583,7 @@ func bomb(width, levels int) string {
 // TestCompileYAMLAliases loads documents without the library's validation,
 // which expands aliases itself.
 func TestCompileYAMLAliases(t *testing.T) {
+	t.Parallel()
 	payload := func(v string) string {
 		return head10 + `workflows:
   - workflowId: w
@@ -679,6 +689,7 @@ func TestCompileYAMLAliases(t *testing.T) {
 // TestCompileNodeBudget: a value reused by many steps is converted for each,
 // within one budget per Compile call.
 func TestCompileNodeBudget(t *testing.T) {
+	t.Parallel()
 	doc := func(params []string, steps int) string {
 		var b strings.Builder
 		b.WriteString(head10 + "workflows:\n  - workflowId: w\n    parameters:\n")
@@ -739,6 +750,7 @@ func TestCompileNodeBudget(t *testing.T) {
 }
 
 func TestCompileYAMLAliasValues(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head10+`workflows:
   - workflowId: w
     inputs: {type: object, properties: {a: &str {type: string}, b: *str}}
@@ -761,6 +773,7 @@ func TestCompileYAMLAliasValues(t *testing.T) {
 }
 
 func TestStepTimeout(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		ms   string
 		want time.Duration
@@ -785,6 +798,7 @@ func TestStepTimeout(t *testing.T) {
 }
 
 func TestContentType(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		operation, contentType, want string
 	}{

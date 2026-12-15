@@ -16,6 +16,7 @@ import (
 const big = "9007199254740993" // 2^53 + 1
 
 func TestCallJSONRoundTrip(t *testing.T) {
+	t.Parallel()
 	in := engine.Call{
 		Seq:      3,
 		Workflow: "wf",
@@ -56,6 +57,7 @@ func TestCallJSONRoundTrip(t *testing.T) {
 }
 
 func TestOutcomeJSONRoundTrip(t *testing.T) {
+	t.Parallel()
 	tests := map[string]engine.Outcome{
 		"outputs": {Outputs: map[string]any{"id": json.Number(big), "xs": []any{json.Number("1")}}},
 		"failure": {Failure: &engine.Failure{Workflow: "w", Step: "s", Kind: "criteria", Message: "m"}},
@@ -82,6 +84,7 @@ type fakeClient struct{ res engine.Result }
 func (f fakeClient) Do(context.Context, engine.Call) (engine.Result, error) { return f.res, nil }
 
 func TestClientsDo(t *testing.T) {
+	t.Parallel()
 	clients := engine.Clients{
 		"a": fakeClient{engine.Result{Status: 200}},
 		"b": fakeClient{engine.Result{Status: 404}},
@@ -109,6 +112,7 @@ func TestClientsDo(t *testing.T) {
 }
 
 func TestEffectsImplementEffect(t *testing.T) {
+	t.Parallel()
 	effects := []engine.Effect{engine.Call{Seq: 4}, engine.Sleep{Seq: 5}}
 	for i, want := range []int{4, 5} {
 		if got := effects[i].Sequence(); got != want {
@@ -118,6 +122,7 @@ func TestEffectsImplementEffect(t *testing.T) {
 }
 
 func TestErrors(t *testing.T) {
+	t.Parallel()
 	var (
 		cfg  error = &engine.ConfigError{Field: "f", Message: "bad"}
 		comp error = &engine.CompileError{Findings: []engine.Finding{

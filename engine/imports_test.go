@@ -19,6 +19,7 @@ import (
 var importResults = []engine.Result{jsonResult(200, `{}`), jsonResult(200, `{}`), jsonResult(200, `{}`)}
 
 func TestImports(t *testing.T) {
+	t.Parallel()
 	type call struct{ workflow, step, source, op string }
 	deps := []call{
 		{"setup", "s", "petstore", "loginUser"},
@@ -99,6 +100,7 @@ func TestImports(t *testing.T) {
 }
 
 func TestImportRequirements(t *testing.T) {
+	t.Parallel()
 	got := compile(t, loadDoc(t, "imports.arazzo.yaml"), "checkout").Requirements()
 	want := []engine.Requirement{
 		{Source: "billing/petstore", Type: engine.SourceOpenAPI, Security: []engine.SecurityScheme{
@@ -165,6 +167,7 @@ const importHead = head11 + `  - {name: lib, url: ./lib.arazzo.yaml, type: arazz
 `
 
 func TestImportErrors(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		doc      func(t *testing.T) engine.Document
@@ -360,6 +363,7 @@ workflows:
 }
 
 func TestImportCycle(t *testing.T) {
+	t.Parallel()
 	doc := cyclicImports(t)
 	done := make(chan error, 1)
 	go func() {
@@ -382,6 +386,7 @@ func TestImportCycle(t *testing.T) {
 }
 
 func TestCompileCancelled(t *testing.T) {
+	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, err := engine.Compile(
@@ -400,6 +405,7 @@ func TestCompileCancelled(t *testing.T) {
 // TestImportVersions: a 1.0 document imported by a 1.1 one imports a 1.1
 // document, whose 1.1 Selector Object output feeds the 1.0 caller.
 func TestImportVersions(t *testing.T) {
+	t.Parallel()
 	doc := loadDoc(t, "imports.arazzo.yaml")
 	if v := doc.Arazzo.Arazzo; !strings.HasPrefix(v, "1.1") {
 		t.Fatalf("root version %s", v)
@@ -420,11 +426,13 @@ func TestImportVersions(t *testing.T) {
 }
 
 func TestImportsUnreachable(t *testing.T) {
+	t.Parallel()
 	// An import only unreachable workflows reference is neither needed nor checked.
 	compile(t, withoutImport(t, "billing"), "setup")
 }
 
 func TestFingerprintCoversImports(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{}
 	for _, name := range []string{"imports.arazzo.yaml", "billing.arazzo.yaml", "tax.arazzo.yaml"} {
 		data, err := os.ReadFile(filepath.Join("testdata", name))
