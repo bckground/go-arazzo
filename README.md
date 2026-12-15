@@ -43,8 +43,14 @@ if len(errs) > 0 {
 	return nil, errs[0]
 }
 
+// Copy and validate the document once; compile as many workflows as needed.
+d, err := engine.NewDocument(ctx, doc, sources)
+if err != nil {
+	return nil, err
+}
+
 // Compile one workflow. MaxRetryDelay is required: it caps every retry wait.
-wf, err := engine.Compile(ctx, engine.Document{Arazzo: doc, Sources: sources}, "checkout",
+wf, err := engine.Compile(ctx, d, "checkout",
 	engine.Config{MaxRetryDelay: time.Minute})
 if err != nil {
 	return nil, err

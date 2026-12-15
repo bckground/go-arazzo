@@ -61,7 +61,7 @@ func compileActions[T any, R interface {
 		if ra == none {
 			continue
 		}
-		if a := ra.Get(c.doc.Arazzo.Components); a != nil {
+		if a := ra.Get(c.doc.d.arazzo.Components); a != nil {
 			out = append(out, c.action(l, fmt.Sprintf("%s[%d]", field, i), raw(a), index))
 		}
 	}

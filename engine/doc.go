@@ -31,7 +31,7 @@
 //
 // # Documents
 //
-// Compile reads and writes its Document: the library's validation and
-// serialisation update it. Compile calls are serialised; a compiled Workflow
-// is safe for concurrent use.
+// NewDocument copies a parsed document, validates the copy and marshals it.
+// Compile only reads a Document, so calls may run concurrently; a compiled
+// Workflow is safe for concurrent use.
 package engine

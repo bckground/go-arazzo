@@ -11,17 +11,11 @@ import (
 	"github.com/bckground/go-arazzo/internal/expr"
 	"github.com/speakeasy-api/openapi/arazzo"
 	"github.com/speakeasy-api/openapi/expression"
-	"github.com/speakeasy-api/openapi/validation"
 )
 
-// compileSlot serialises Compile calls: the library's validation and
-// serialisation write to the caller's documents while compilation reads them.
-// A one-slot semaphore, so a waiting call can give up when its context ends.
-var compileSlot = make(chan struct{}, 1)
-
-// Compile analyses the named workflow of doc.Arazzo and every workflow it can
-// reach. The result is immutable and safe for concurrent use. Compile calls
-// are serialised. Compile may return ctx's error.
+// Compile analyses the named workflow of doc and every workflow it can reach.
+// It only reads doc, so calls may run concurrently. The result is immutable
+// and safe for concurrent use. Compile may return ctx's error.
 func Compile(ctx context.Context, doc Document, workflowID string, cfg Config) (*Workflow, error) {
 	if cfg.MaxRetryDelay <= 0 {
 		return nil, &ConfigError{Field: "MaxRetryDelay", Message: "must be greater than zero"}
@@ -29,31 +23,22 @@ func Compile(ctx context.Context, doc Document, workflowID string, cfg Config) (
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	select {
-	case compileSlot <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	defer func() { <-compileSlot }()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	return compile(ctx, doc, workflowID, cfg)
 }
 
 func compile(ctx context.Context, doc Document, workflowID string, cfg Config) (*Workflow, error) {
-	if doc.Arazzo == nil {
+	if doc.d == nil {
 		return nil, &CompileError{Findings: []Finding{{Message: "no Arazzo document"}}}
 	}
-	if fs := validate(ctx, doc, ""); len(fs) > 0 {
+	if fs := validate(doc, ""); len(fs) > 0 {
 		return nil, &CompileError{Findings: fs}
 	}
-	if doc.Arazzo.Workflows.Find(workflowID) == nil {
+	if doc.d.arazzo.Workflows.Find(workflowID) == nil {
 		return nil, &CompileError{Findings: []Finding{{Workflow: workflowID, Message: "workflow not found"}}}
 	}
-	root := &unit{doc: doc, ver: version(doc.Arazzo.Arazzo)}
+	root := &unit{doc: doc, ver: version(doc.d.arazzo.Arazzo)}
 	c := &compiler{
-		ctx: ctx, used: map[string]map[string]SecurityScheme{}, types: map[string]SourceType{},
+		used: map[string]map[string]SecurityScheme{}, types: map[string]SourceType{},
 		flows: map[string]*flow{}, units: map[string]*unit{"": root}, queue: []named{{root, workflowID}},
 		workflows: map[string]named{workflowID: {root, workflowID}}, sources: map[string]named{},
 	}
@@ -63,7 +48,7 @@ func compile(ctx context.Context, doc Document, workflowID string, cfg Config) (
 		}
 		q := c.queue[i]
 		c.unit = q.u
-		c.flows[q.u.qualify(q.name)] = c.workflow(q.u.doc.Arazzo.Workflows.Find(q.name))
+		c.flows[q.u.qualify(q.name)] = c.workflow(q.u.doc.d.arazzo.Workflows.Find(q.name))
 		if c.budget != nil {
 			return nil, &CompileError{Findings: []Finding{*c.budget}}
 		}
@@ -72,41 +57,29 @@ func compile(ctx context.Context, doc Document, workflowID string, cfg Config) (
 	if len(c.findings) > 0 {
 		return nil, &CompileError{Findings: c.findings}
 	}
-	fp, err := fingerprint(ctx, c.units, workflowID, cfg, c.flows)
+	fp, err := fingerprint(c.units, workflowID, cfg, c.flows)
 	if err != nil {
 		return nil, &CompileError{Findings: []Finding{{Message: "fingerprint: " + err.Error()}}}
 	}
 	return &Workflow{cfg: cfg, root: workflowID, flows: c.flows, reqs: c.requirements(), fp: fp}, nil
 }
 
-// validate runs the library's validation, unless the document's YAML aliases
-// would make it overflow or stall. Only error-severity findings count.
-// Findings of an imported document start with its import path.
-func validate(ctx context.Context, doc Document, path string) []Finding {
-	if err := scanAliases(doc.Arazzo.GetRootNode()); err != nil {
+// validate returns the findings NewDocument recorded for doc. Findings of an
+// imported document start with its import path.
+func validate(doc Document, path string) []Finding {
+	if err := doc.d.aliases; err != nil {
 		name := "root document"
 		if path != "" {
 			name = fmt.Sprintf("imported document %q", path)
 		}
 		return []Finding{{Message: name + ": " + err.Error()}}
 	}
-	errs := doc.Arazzo.Validate(ctx)
-	errs = append(errs, doc.Arazzo.ValidateSources(ctx, doc.Sources)...)
-	validation.SortValidationErrors(errs)
-	var fs []Finding
-	for _, err := range errs {
-		f := Finding{Message: err.Error()}
-		if path != "" {
-			f.Message = path + ": " + f.Message
-		}
-		var ve *validation.Error
-		if errors.As(err, &ve) {
-			if ve.Severity != validation.SeverityError {
-				continue
-			}
-			f.Field = ve.Rule // the library exposes no path; line and column stay in Message
-		}
-		fs = append(fs, f)
+	if path == "" {
+		return doc.d.invalid
+	}
+	fs := slices.Clone(doc.d.invalid)
+	for i := range fs {
+		fs[i].Message = path + ": " + fs[i].Message
 	}
 	return fs
 }
@@ -148,7 +121,6 @@ type named struct {
 // the unit of that workflow's document.
 type compiler struct {
 	*unit
-	ctx       context.Context
 	findings  []Finding
 	converted int                                  // YAML nodes converted, see nodeValue
 	budget    *Finding                             // set once converted exceeds maxCompileNodes
@@ -195,7 +167,7 @@ func (c *compiler) workflowRef(l loc, field string, ref expression.Expression) (
 		id = strings.Join(parts, ".")
 	}
 	q := u.qualify(id)
-	if u.doc.Arazzo.Workflows.Find(id) == nil {
+	if u.doc.d.arazzo.Workflows.Find(id) == nil {
 		c.fail(l, field, fmt.Errorf("workflow %q not found", q))
 		return "", false
 	}
@@ -219,7 +191,7 @@ func (c *compiler) imported(l loc, field, name string) *unit {
 	if u, ok := c.units[path]; ok {
 		return u
 	}
-	if sd := c.doc.Arazzo.SourceDescriptions.Find(
+	if sd := c.doc.d.arazzo.SourceDescriptions.Find(
 		name,
 	); sd != nil && sd.Type != "" &&
 		sd.Type != arazzo.SourceDescriptionTypeArazzo {
@@ -227,23 +199,23 @@ func (c *compiler) imported(l loc, field, name string) *unit {
 		return nil
 	}
 	doc, ok := c.doc.Imports[name]
-	if !ok || doc.Arazzo == nil {
+	if !ok || doc.d == nil {
 		c.fail(l, field, fmt.Errorf("imported document %q is not in Document.Imports", path))
 		return nil
 	}
 	chain := []string{name}
 	for a := c.unit; a != nil; a = a.parent {
-		if a.doc.Arazzo == doc.Arazzo {
+		if a.doc.d == doc.d {
 			c.fail(l, field, fmt.Errorf("import cycle: %s", strings.Join(chain, " -> ")))
 			return nil
 		}
 		chain = append([]string{a.name}, chain...)
 	}
 	var u *unit
-	if fs := validate(c.ctx, doc, path); len(fs) > 0 {
+	if fs := validate(doc, path); len(fs) > 0 {
 		c.findings = append(c.findings, fs...)
 	} else {
-		u = &unit{parent: c.unit, name: name, path: path, doc: doc, ver: version(doc.Arazzo.Arazzo)}
+		u = &unit{parent: c.unit, name: name, path: path, doc: doc, ver: version(doc.d.arazzo.Arazzo)}
 	}
 	c.units[path] = u
 	return u

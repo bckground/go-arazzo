@@ -49,7 +49,7 @@ func unvalidatedDoc(t *testing.T, src string) engine.Document {
 		t.Fatal(err)
 	}
 	sources, _ := arazzo.LoadSourceDescriptions(ctx, a, arazzo.LoadSourcesOptions{DocumentLocation: abs})
-	return engine.Document{Arazzo: a, Sources: sources}
+	return newDocument(t, a, sources)
 }
 
 // parseDoc parses the document at path from r with its source descriptions
@@ -73,7 +73,7 @@ func parseTree(t *testing.T, abs string, r io.Reader, ancestors []string) engine
 		t.Fatal(err)
 	}
 	sources, _ := arazzo.LoadSourceDescriptions(ctx, a, arazzo.LoadSourcesOptions{DocumentLocation: abs})
-	doc := engine.Document{Arazzo: a, Sources: sources}
+	doc := newDocument(t, a, sources)
 	ancestors = append(slices.Clone(ancestors), abs)
 	for _, sd := range a.SourceDescriptions {
 		loaded := sources.Get(sd.Name)
@@ -196,4 +196,13 @@ func firstCall(t *testing.T, w *engine.Workflow, inputs map[string]any) engine.C
 		t.Fatal("nothing pending")
 	}
 	return pending[0].(engine.Call)
+}
+
+func newDocument(t *testing.T, a *arazzo.Arazzo, sources *arazzo.SourceDocuments) engine.Document {
+	t.Helper()
+	doc, err := engine.NewDocument(context.Background(), a, sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
 }

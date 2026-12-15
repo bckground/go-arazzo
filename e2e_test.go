@@ -109,7 +109,11 @@ func workflow(t *testing.T, a *api, maxRetryDelay time.Duration) (*engine.Workfl
 	if len(errs) > 0 {
 		t.Fatal(errs)
 	}
-	w, err := engine.Compile(ctx, engine.Document{Arazzo: doc, Sources: sources}, "adopt",
+	d, err := engine.NewDocument(ctx, doc, sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := engine.Compile(ctx, d, "adopt",
 		engine.Config{MaxRetryDelay: maxRetryDelay})
 	if err != nil {
 		t.Fatal(err)
