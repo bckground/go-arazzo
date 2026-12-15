@@ -14,6 +14,7 @@ import (
 )
 
 func TestDependsOn(t *testing.T) {
+	t.Parallel()
 	inputs := map[string]any{"user": "ada", "tenant": "acme"}
 	tests := []struct {
 		name     string
@@ -96,6 +97,7 @@ func TestDependsOn(t *testing.T) {
 }
 
 func TestDependsOnStartInputs(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "depends.arazzo.yaml"), "main")
 	_, err := w.Start(map[string]any{"user": "ada"})
 	var ie *engine.InputError
@@ -105,6 +107,7 @@ func TestDependsOnStartInputs(t *testing.T) {
 }
 
 func TestWorkflowsExpression(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "workflows.arazzo.yaml"), "twice")
 	effects, out := driveEffects(
 		t,
@@ -126,6 +129,7 @@ func TestWorkflowsExpression(t *testing.T) {
 }
 
 func TestTailCallRecordsReplacedWorkflows(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "workflows.arazzo.yaml"), "tail")
 	effects, out := driveEffects(
 		t,
@@ -143,6 +147,7 @@ func TestTailCallRecordsReplacedWorkflows(t *testing.T) {
 // TestTailCallLoopKeepsLatestReplaced: a goto loop keeps one replaced entry
 // per workflow, the latest, so state stays bounded.
 func TestTailCallLoopKeepsLatestReplaced(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head11+`workflows:
   - workflowId: w
     inputs: {type: object, properties: {n: {type: string}}}
@@ -191,6 +196,7 @@ func TestTailCallLoopKeepsLatestReplaced(t *testing.T) {
 }
 
 func TestDependenciesOfEnteredTargets(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head10+`workflows:
   - workflowId: w
     steps:
@@ -241,6 +247,7 @@ func TestDependenciesOfEnteredTargets(t *testing.T) {
 }
 
 func TestTailCallChainRecordsEveryHop(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head10+`workflows:
   - workflowId: parent
     steps:
@@ -283,6 +290,7 @@ func TestTailCallChainRecordsEveryHop(t *testing.T) {
 }
 
 func TestStepDependsOn(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		workflow string
@@ -363,6 +371,7 @@ func TestStepDependsOn(t *testing.T) {
 }
 
 func TestStepDependsOnParameters(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "step-depends.arazzo.yaml"), "ordered")
 	effects, _ := driveEffects(t, start(t, w, nil),
 		jsonResult(200, `"tok"`), jsonResult(200, `[{"name": "rex"}]`), jsonResult(200, `{}`))
@@ -385,6 +394,7 @@ func TestStepDependsOnParameters(t *testing.T) {
 }
 
 func TestForwardStepReferences(t *testing.T) {
+	t.Parallel()
 	const steps = `workflows:
   - workflowId: w
     steps:
@@ -405,6 +415,7 @@ func TestForwardStepReferences(t *testing.T) {
 }
 
 func TestStepDependsOnTailCalledWorkflow(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head11+`workflows:
   - workflowId: r
     dependsOn: [w]

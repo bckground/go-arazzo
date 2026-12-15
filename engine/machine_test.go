@@ -17,6 +17,7 @@ var (
 )
 
 func TestPet10(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "pet-1.0.arazzo.yaml"), "loginUserAndRetrievePet")
 	m := start(t, w, petInputs)
 	if _, ok := m.Outcome(); ok {
@@ -66,6 +67,7 @@ func TestPet10(t *testing.T) {
 }
 
 func TestPet11(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "pet-1.1.arazzo.yaml"), "loginUserAndBuyPet")
 	calls, out := drive(t, start(t, w, petInputs),
 		jsonResult(200, `"tok"`),
@@ -108,6 +110,7 @@ func TestPet11(t *testing.T) {
 }
 
 func TestStepFailure(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		result  engine.Result
@@ -141,6 +144,7 @@ func TestStepFailure(t *testing.T) {
 }
 
 func TestNoCriteriaSucceedsOnAnyStatus(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head10+`workflows:
   - workflowId: w
     steps:
@@ -153,6 +157,7 @@ func TestNoCriteriaSucceedsOnAnyStatus(t *testing.T) {
 }
 
 func TestResultScope(t *testing.T) {
+	t.Parallel()
 	res := jsonResult(201, `{"ok": true}`)
 	res.URL = "https://petstore.test/v1/pet?status=sold"
 	res.Headers = map[string][]string{"X-Rate": {"10", "11"}}
@@ -207,6 +212,7 @@ func TestResultScope(t *testing.T) {
 }
 
 func TestStaleEffect(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "pet-1.0.arazzo.yaml"), "loginUserAndRetrievePet")
 	m := start(t, w, petInputs)
 	before := effectsJSON(t, m.Pending())
@@ -239,6 +245,7 @@ func TestStaleEffect(t *testing.T) {
 }
 
 func TestPendingIsACopy(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "pet-1.1.arazzo.yaml"), "loginUserAndBuyPet")
 	m := start(t, w, petInputs)
 	for _, r := range []engine.Result{jsonResult(200, `"tok"`), jsonResult(200, `[{"id": 7, "name": "rex", "status": "available"}]`)} {
@@ -257,6 +264,7 @@ func TestPendingIsACopy(t *testing.T) {
 }
 
 func TestInputs(t *testing.T) {
+	t.Parallel()
 	pet := compile(t, loadDoc(t, "pet-1.0.arazzo.yaml"), "loginUserAndRetrievePet")
 	tests := []struct {
 		name   string
@@ -288,6 +296,7 @@ func TestInputs(t *testing.T) {
 }
 
 func TestInputsDeterministicMessage(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head10+`workflows:
   - workflowId: w
     inputs:
@@ -314,6 +323,7 @@ func TestInputsDeterministicMessage(t *testing.T) {
 }
 
 func TestInputsReferenceComponents(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head10+`components:
   inputs:
     creds:
@@ -335,6 +345,7 @@ workflows:
 }
 
 func TestInputsNormalizedWithoutDefaults(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head10+`workflows:
   - workflowId: w
     inputs:
@@ -373,6 +384,7 @@ func TestInputsNormalizedWithoutDefaults(t *testing.T) {
 }
 
 func TestNoInputsSchemaAcceptsAnything(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head10+`workflows:
   - workflowId: w
     steps:

@@ -10,6 +10,7 @@ import (
 )
 
 func TestEffectFreeLoopFails(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		root string
@@ -129,6 +130,7 @@ func TestEffectFreeLoopFails(t *testing.T) {
 }
 
 func TestLongEffectLoopIsNotCut(t *testing.T) {
+	t.Parallel()
 	const n = 20000
 	doc := inlineDoc(t, head10+`workflows:
   - workflowId: w

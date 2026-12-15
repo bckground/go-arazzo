@@ -40,6 +40,7 @@ func deliver(t *testing.T, m *engine.Machine, label string, r engine.Result) eng
 }
 
 func TestReceiveSteps(t *testing.T) {
+	t.Parallel()
 	ok := message(`{"status": "ok", "orderId": 7, "shipmentId": 9}`)
 	bad := message(`{"status": "bad"}`)
 	tests := []struct {
@@ -294,6 +295,7 @@ func TestReceiveSteps(t *testing.T) {
 }
 
 func TestAsyncExample(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "async.arazzo.yaml"), "example")
 	inputs := map[string]any{"correlationId": "c1", "productDetails": map[string]any{"productId": "p1", "quantity": 2}}
 	m := start(t, w, inputs)
@@ -325,6 +327,7 @@ func TestAsyncExample(t *testing.T) {
 // TestCancelledReceives: workflow failure and goto workflowId cancel in-flight
 // receives; their late results are stale and change nothing.
 func TestCancelledReceives(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		ping    engine.Result
@@ -359,6 +362,7 @@ func TestCancelledReceives(t *testing.T) {
 
 // TestRetryDetourToReceiveBlocks: a retry detour runs its receive target blocking.
 func TestRetryDetourToReceiveBlocks(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, headAsync+`workflows:
   - workflowId: w
     steps:
@@ -385,6 +389,7 @@ func TestRetryDetourToReceiveBlocks(t *testing.T) {
 // TestJoinsBeforeReading: steps join the receives whose outputs they read,
 // through inherited parameters too, and so do retry detour targets.
 func TestJoinsBeforeReading(t *testing.T) {
+	t.Parallel()
 	doc := loadDoc(t, "async.arazzo.yaml")
 	t.Run("inherited parameter", func(t *testing.T) {
 		m := start(t, compile(t, doc, "inherited"), nil)
@@ -422,6 +427,7 @@ func TestJoinsBeforeReading(t *testing.T) {
 // TestReceiveParameters: a receive passes its parameters; its request body is
 // ignored and reads no step outputs.
 func TestReceiveParameters(t *testing.T) {
+	t.Parallel()
 	m := start(t, compile(t, loadDoc(t, "async.arazzo.yaml"), "inherited"), nil)
 	confirm := m.Pending()[0].(engine.Call)
 	if want := []engine.Parameter{

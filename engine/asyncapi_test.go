@@ -22,6 +22,7 @@ sourceDescriptions:
 `
 
 func TestAsyncAPICalls(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		step string
@@ -111,6 +112,7 @@ func TestAsyncAPICalls(t *testing.T) {
 }
 
 func TestAsyncAPIRequirements(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, headAsync+`workflows:
   - workflowId: w
     steps:
@@ -127,6 +129,7 @@ func TestAsyncAPIRequirements(t *testing.T) {
 }
 
 func TestAsyncAPIScope(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, headAsync+`workflows:
   - workflowId: w
     steps:
@@ -176,6 +179,7 @@ func TestAsyncAPIScope(t *testing.T) {
 }
 
 func TestAsyncAPICompileErrors(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name        string
 		src         string
@@ -221,6 +225,7 @@ workflows:
 // TestAsyncAPIChannelUndetermined: an operation whose channel is not one of the
 // document's channels yields a finding, not an empty channel.
 func TestAsyncAPIChannelUndetermined(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	files := map[string]string{
 		"main.arazzo.yaml": `arazzo: 1.1.0

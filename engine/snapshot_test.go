@@ -69,6 +69,7 @@ func snapshotField(t *testing.T, b []byte, name string) string {
 }
 
 func TestRestoreAcceptsAnotherCompilation(t *testing.T) {
+	t.Parallel()
 	doc := loadDoc(t, "pet-1.0.arazzo.yaml")
 	w := compile(t, doc, "loginUserAndRetrievePet")
 	m := start(t, w, petInputs)
@@ -88,6 +89,7 @@ func TestRestoreAcceptsAnotherCompilation(t *testing.T) {
 }
 
 func TestRestoreRejectsMismatch(t *testing.T) {
+	t.Parallel()
 	const src = head10 + `workflows:
   - workflowId: w
     steps:
@@ -146,6 +148,7 @@ func TestRestoreRejectsMismatch(t *testing.T) {
 }
 
 func TestSnapshotPreservesNumbers(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head10+`workflows:
   - workflowId: w
     inputs: {type: object, properties: {big: {type: integer}}}
@@ -190,6 +193,7 @@ func TestSnapshotPreservesNumbers(t *testing.T) {
 // and pending effects serialise as empty arrays, and a restored machine keeps
 // the outcome.
 func TestSnapshotOfFinishedMachines(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		src     string
@@ -288,6 +292,7 @@ paths:
 }
 
 func TestFingerprintCoversExternalReferences(t *testing.T) {
+	t.Parallel()
 	get, post := compile(t, refDoc(t, "get"), "w"), compile(t, refDoc(t, "post"), "w")
 	m := start(t, get, nil)
 	if c := m.Pending()[0].(engine.Call); c.Operation.Method != "GET" {
@@ -309,6 +314,7 @@ func TestFingerprintCoversExternalReferences(t *testing.T) {
 // A machine restored before and after the first delivery ends as the
 // uninterrupted one.
 func TestInvalidUTF8NeverEntersState(t *testing.T) {
+	t.Parallel()
 	const bad, fixed = "a\xffb", "a�b"
 	doc := inlineDoc(t, head10+`workflows:
   - workflowId: w
@@ -409,6 +415,7 @@ func TestInvalidUTF8NeverEntersState(t *testing.T) {
 // TestFingerprintCoversAsyncAPIChannels: the Arazzo document is unchanged; the
 // operation's channel in the AsyncAPI document differs.
 func TestFingerprintCoversAsyncAPIChannels(t *testing.T) {
+	t.Parallel()
 	doc := func(channel string) engine.Document {
 		dir := t.TempDir()
 		files := map[string]string{
@@ -452,6 +459,7 @@ operations:
 // TestRestoreRejectsInvalidState edits a valid snapshot of a machine with a
 // completed dependency, an in-flight receive and a sub-workflow frame.
 func TestRestoreRejectsInvalidState(t *testing.T) {
+	t.Parallel()
 	w := compile(t, inlineDoc(t, `arazzo: 1.1.0
 info: {title: t, version: "1"}
 sourceDescriptions:

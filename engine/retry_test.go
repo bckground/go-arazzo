@@ -12,6 +12,7 @@ import (
 )
 
 func TestRetry(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name    string
 		results []engine.Result
@@ -100,6 +101,7 @@ func TestRetry(t *testing.T) {
 }
 
 func TestRetryUsesDetourContext(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "retry.arazzo.yaml"), "retry")
 	effects, _ := driveEffects(t, start(t, w, nil),
 		jsonResult(401, `{}`), jsonResult(200, `{"token": "t2"}`),
@@ -116,6 +118,7 @@ func TestRetryUsesDetourContext(t *testing.T) {
 }
 
 func TestRetryDelay(t *testing.T) {
+	t.Parallel()
 	const now = "Wed, 09 Dec 2026 10:00:00 GMT"
 	tests := []struct {
 		name    string
@@ -210,6 +213,7 @@ func TestRetryDelay(t *testing.T) {
 }
 
 func TestWakeAndDeliverKinds(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "retry.arazzo.yaml"), "retry")
 	m := start(t, w, nil)
 	if err := m.Wake(1); !errors.Is(err, engine.ErrStaleEffect) {
@@ -240,6 +244,7 @@ func TestWakeAndDeliverKinds(t *testing.T) {
 }
 
 func TestRetryCounterResetsWhenControlLeaves(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head10+`workflows:
   - workflowId: w
     steps:
@@ -266,6 +271,7 @@ func TestRetryCounterResetsWhenControlLeaves(t *testing.T) {
 }
 
 func TestDetourWorkflowInvalidInputs(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head10+`workflows:
   - workflowId: w
     steps:

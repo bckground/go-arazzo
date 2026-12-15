@@ -11,6 +11,7 @@ import (
 )
 
 func TestActions(t *testing.T) {
+	t.Parallel()
 	n := func(s string) json.Number { return json.Number(s) }
 	tests := []struct {
 		name    string
@@ -91,6 +92,7 @@ func TestActions(t *testing.T) {
 }
 
 func TestGotoWorkflowInvalidInputs(t *testing.T) {
+	t.Parallel()
 	doc := inlineDoc(t, head10+`workflows:
   - workflowId: w
     steps:
@@ -113,6 +115,7 @@ func TestGotoWorkflowInvalidInputs(t *testing.T) {
 }
 
 func TestActionParameters(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "action-parameters.arazzo.yaml"), "flow")
 	effects, out := driveEffects(t, start(t, w, nil),
 		jsonResult(500, `{"reason": "busy"}`),

@@ -9,6 +9,7 @@ import (
 )
 
 func TestRegexAndJSONPathCriteria(t *testing.T) {
+	t.Parallel()
 	ok := jsonResult(200, `{"items": [{"ok": false}, {"ok": true}]}`)
 	ok.Headers = map[string][]string{"X-Id": {"ok-42"}}
 	badID := ok
@@ -42,6 +43,7 @@ func TestRegexAndJSONPathCriteria(t *testing.T) {
 }
 
 func TestPayloadReplacements(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "criteria.arazzo.yaml"), "match")
 	call := firstCall(t, w, map[string]any{"name": "rex"})
 	want := map[string]any{"name": "rex", "tags": []any{"x", "x"}, "meta": map[string]any{"owner": "rex!"}}
@@ -51,6 +53,7 @@ func TestPayloadReplacements(t *testing.T) {
 }
 
 func TestPayloadReplacementFailure(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "criteria.arazzo.yaml"), "broken")
 	effects, out := driveEffects(t, start(t, w, nil))
 	if len(effects) != 0 {

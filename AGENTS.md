@@ -7,7 +7,7 @@ This file provides guidance to coding agents when working with code in this repo
 Run Go through mise, which pins the toolchain: `mise exec -- go …`. Tasks are in `mise.toml`.
 
 ```sh
-mise run test                                             # go test -race ./...  (engine takes ~7 s)
+mise run test                                             # go test -race ./...  (engine takes ~5 s)
 mise exec -- go test -race -run 'TestReplay/<scenario name>' ./engine   # one replay scenario
 mise exec -- go test -race -run TestRetryDelay ./engine   # one test
 mise run lint
@@ -72,6 +72,8 @@ rulings there.
 - Shared helpers: `loadDoc`, `inlineDoc`, `compile`, `drive`, `trace` (`engine/helpers_test.go`) and
   `newScriptClient`, `jsonResult` (`engine/testclient_test.go`).
 - `e2e_test.go` wires real files, the compiler and `httpclient` against an `httptest.Server`.
+- Every `engine` test calls `t.Parallel()` first, so tests share no mutable state. The exception is
+  `TestCompileWaitHonoursContext`, which holds the global compile slot.
 - A test that waits on a timer runs inside `synctest.Test` and asserts exact elapsed time. HTTP servers come from
   `httptest.NewTestServer`, whose in-memory network works there.
 

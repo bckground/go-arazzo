@@ -737,6 +737,7 @@ var scenarios = []scenario{
 }
 
 func TestReplay(t *testing.T) {
+	t.Parallel()
 	for _, s := range scenarios {
 		t.Run(s.name, func(t *testing.T) {
 			t.Parallel()

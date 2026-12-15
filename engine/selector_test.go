@@ -11,6 +11,7 @@ import (
 var selectorInputs = map[string]any{"pet": map[string]any{"name": "rex", "status": "sold", "tag": "good"}}
 
 func TestSelectorObjects(t *testing.T) {
+	t.Parallel()
 	w := compile(t, loadDoc(t, "selectors.arazzo.yaml"), "select")
 	calls, out := drive(t, start(t, w, selectorInputs),
 		jsonResult(200, `[{"name": "max", "owner": "ada"}, {"name": "other"}]`),
