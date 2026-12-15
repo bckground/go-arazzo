@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/bckground/go-arazzo/engine"
+	"github.com/speakeasy-api/openapi/arazzo"
 )
 
 // importResults answers the dependencies and login of checkout.
@@ -406,17 +408,22 @@ func TestCompileCancelled(t *testing.T) {
 // document, whose 1.1 Selector Object output feeds the 1.0 caller.
 func TestImportVersions(t *testing.T) {
 	t.Parallel()
+	for file, want := range map[string]string{
+		"imports.arazzo.yaml": "1.1", "billing.arazzo.yaml": "1.0", "tax.arazzo.yaml": "1.1",
+	} {
+		data, err := os.ReadFile(filepath.Join("testdata", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		a, _, err := arazzo.Unmarshal(context.Background(), bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(a.Arazzo, want) {
+			t.Fatalf("%s: version %s, want %s", file, a.Arazzo, want)
+		}
+	}
 	doc := loadDoc(t, "imports.arazzo.yaml")
-	if v := doc.Arazzo.Arazzo; !strings.HasPrefix(v, "1.1") {
-		t.Fatalf("root version %s", v)
-	}
-	billing := doc.Imports["billing"]
-	if v := billing.Arazzo.Arazzo; !strings.HasPrefix(v, "1.0") {
-		t.Fatalf("billing version %s", v)
-	}
-	if v := billing.Imports["tax"].Arazzo.Arazzo; !strings.HasPrefix(v, "1.1") {
-		t.Fatalf("tax version %s", v)
-	}
 	results := append(slices.Clone(importResults), jsonResult(200, `[{"rate": "r7"}]`), jsonResult(200, `{"id": "o9"}`))
 	calls, _ := drive(t, start(t, compile(t, doc, "checkout"), nil), results...)
 	want := []engine.Parameter{{Name: "id", In: "path", Value: "r7"}}

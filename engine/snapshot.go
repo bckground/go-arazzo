@@ -1,8 +1,6 @@
 package engine
 
 import (
-	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -12,8 +10,6 @@ import (
 	"maps"
 	"slices"
 	"time"
-
-	"github.com/speakeasy-api/openapi/arazzo"
 )
 
 // snapshotVersion is the snapshot format version.
@@ -183,7 +179,6 @@ func (w *Workflow) checkActivation(fl *flow, step int, d *detour, join *activati
 // library's serialisation of a source document keeps external references
 // unresolved.
 func fingerprint(
-	ctx context.Context,
 	units map[string]*unit,
 	workflowID string,
 	cfg Config,
@@ -191,14 +186,10 @@ func fingerprint(
 ) (string, error) {
 	docs := make([][]byte, 0, 2*len(units))
 	for _, path := range slices.Sorted(maps.Keys(units)) {
-		var doc bytes.Buffer
-		if err := arazzo.Marshal(ctx, units[path].doc.Arazzo, &doc); err != nil {
-			return "", err
-		}
 		if path != "" {
 			docs = append(docs, []byte(path))
 		}
-		docs = append(docs, doc.Bytes())
+		docs = append(docs, units[path].doc.d.yaml)
 	}
 	config, err := json.Marshal(cfg)
 	if err != nil {

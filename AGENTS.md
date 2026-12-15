@@ -7,7 +7,7 @@ This file provides guidance to coding agents when working with code in this repo
 Run Go through mise, which pins the toolchain: `mise exec -- go …`. Tasks are in `mise.toml`.
 
 ```sh
-mise run test                                             # go test -race ./...  (engine takes ~5 s)
+mise run test                                             # go test -race ./...  (engine takes ~3 s)
 mise exec -- go test -race -run 'TestReplay/<scenario name>' ./engine   # one replay scenario
 mise exec -- go test -race -run TestRetryDelay ./engine   # one test
 mise run lint
@@ -58,8 +58,8 @@ rulings there.
 - **Problems found statically are compile findings.** Unsupported features carry `ErrUnsupported`. A run-time
   failure is a `Failure` with a `FailureKind`.
 - **YAML values convert through the compiler** (`c.value`), which enforces the shared node budget and alias checks.
-- **`Compile` holds a package semaphore** for its whole duration: the speakeasy library's validation and
-  serialisation write to the caller's documents.
+- **`Compile` only reads.** The speakeasy library's validation and serialisation write to the document they work
+  on, so they run once, in `NewDocument`, on a private copy. Code that calls either belongs there.
 - **Dependencies** are `speakeasy-api/openapi`, `speakeasy-api/jsonpath`, `santhosh-tekuri/jsonschema/v6`. Tests use
   the standard library. Generated options use `-cmp=false` to keep `go-cmp` out.
 
@@ -72,8 +72,7 @@ rulings there.
 - Shared helpers: `loadDoc`, `inlineDoc`, `compile`, `drive`, `trace` (`engine/helpers_test.go`) and
   `newScriptClient`, `jsonResult` (`engine/testclient_test.go`).
 - `e2e_test.go` wires real files, the compiler and `httpclient` against an `httptest.Server`.
-- Every `engine` test calls `t.Parallel()` first, so tests share no mutable state. The exception is
-  `TestCompileWaitHonoursContext`, which holds the global compile slot.
+- Every `engine` test calls `t.Parallel()` first, so tests share no mutable state.
 - A test that waits on a timer runs inside `synctest.Test` and asserts exact elapsed time. HTTP servers come from
   `httptest.NewTestServer`, whose in-memory network works there.
 

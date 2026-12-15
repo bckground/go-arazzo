@@ -44,7 +44,7 @@ func (c *compiler) byID(l loc, ref expression.Expression, action *arazzo.StepAct
 		source, id = name, strings.Join(parts, ".")
 	} else {
 		// Bare: validation guarantees a single API source description.
-		for _, sd := range c.doc.Arazzo.SourceDescriptions {
+		for _, sd := range c.doc.d.arazzo.SourceDescriptions {
 			if sd != nil && sd.Type != arazzo.SourceDescriptionTypeArazzo {
 				source = sd.Name
 				break
@@ -52,7 +52,7 @@ func (c *compiler) byID(l loc, ref expression.Expression, action *arazzo.StepAct
 		}
 		id = ref.String()
 	}
-	if sd := c.doc.Sources.Get(source); sd != nil && sd.AsyncAPI != nil {
+	if sd := c.doc.d.sources.Get(source); sd != nil && sd.AsyncAPI != nil {
 		return c.asyncByID(l, field, source, sd.AsyncAPI, id, action)
 	}
 	doc, ok := c.openapi(l, field, source)
@@ -118,11 +118,11 @@ func (c *compiler) byPath(l loc, ref string) (target, bool) {
 // loaded returns the loaded document of a source description. The library
 // does not load AsyncAPI documents other than 3.x.
 func (c *compiler) loaded(l loc, field, source string) *arazzo.SourceDocument {
-	sd := c.doc.Sources.Get(source)
+	sd := c.doc.d.sources.Get(source)
 	if sd != nil {
 		return sd
 	}
-	if d := c.doc.Arazzo.SourceDescriptions.Find(source); d != nil && d.Type == arazzo.SourceDescriptionTypeAsyncAPI {
+	if d := c.doc.d.arazzo.SourceDescriptions.Find(source); d != nil && d.Type == arazzo.SourceDescriptionTypeAsyncAPI {
 		c.fail(
 			l,
 			field,

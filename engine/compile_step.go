@@ -16,7 +16,7 @@ import (
 
 func (c *compiler) workflow(w *arazzo.Workflow) *flow {
 	l := loc{workflow: c.qualify(w.WorkflowID)}
-	a := c.doc.Arazzo
+	a := c.doc.d.arazzo
 	fl := &flow{id: l.workflow, prefix: c.qualify(""), sources: map[string]map[string]any{}}
 	for i, d := range w.DependsOn {
 		if id, ok := c.workflowRef(l, fmt.Sprintf("dependsOn[%d]", i), d); ok {
@@ -178,7 +178,7 @@ func (c *compiler) resolveParams(ps []*arazzo.ReusableParameter) []rawParam {
 		if rp == nil {
 			continue
 		}
-		p := rp.Get(c.doc.Arazzo.Components)
+		p := rp.Get(c.doc.d.arazzo.Components)
 		if p == nil {
 			continue // validation reports unresolved references
 		}
