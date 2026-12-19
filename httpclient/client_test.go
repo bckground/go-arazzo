@@ -196,14 +196,6 @@ func TestBody(t *testing.T) {
 		},
 		{"text map", &engine.Body{ContentType: "text/plain", Payload: map[string]any{}}, "", "", true, ""},
 		{
-			"multipart",
-			&engine.Body{ContentType: "multipart/form-data", Payload: map[string]any{"a": "b"}},
-			"",
-			"",
-			true,
-			"",
-		},
-		{
 			"header param sets content type",
 			&engine.Body{ContentType: "application/json", Payload: "s"},
 			"application/x-custom",

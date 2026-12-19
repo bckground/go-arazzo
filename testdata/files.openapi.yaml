@@ -1,0 +1,16 @@
+openapi: 3.1.0
+info:
+  title: Documents
+  version: "1"
+servers:
+  - url: https://documents.invalid
+paths:
+  /documents:
+    post:
+      operationId: upload
+      requestBody:
+        content:
+          multipart/form-data:
+            schema: {type: object}
+      responses:
+        "201": {description: created}

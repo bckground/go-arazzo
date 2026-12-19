@@ -49,6 +49,9 @@ func (c *Client) buildRequest(ctx context.Context, call engine.Call) (*request, 
 	if err != nil {
 		return nil, fmt.Errorf("httpclient: request: %w", err)
 	}
+	if body.length != 0 {
+		hr.ContentLength = body.length
+	}
 	r := &request{Request: hr, params: map[string]bool{}}
 	for _, p := range call.Parameters {
 		def := defs[defKey{p.Name, p.In}]
@@ -71,7 +74,7 @@ func (c *Client) buildRequest(ctx context.Context, call engine.Call) (*request, 
 		}
 		r.params[paramKey(p.In, p.Name)] = true
 	}
-	if body.contentType != "" && !r.params[paramKey("header", "Content-Type")] {
+	if body.contentType != "" && (body.multipart || !r.params[paramKey("header", "Content-Type")]) {
 		r.Header.Set("Content-Type", body.contentType)
 	}
 	return r, nil
