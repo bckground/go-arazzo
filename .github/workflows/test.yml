@@ -3,19 +3,7 @@ name: "test"
 
 on:
   workflow_call:
-    secrets:
-      OVH_GHA_CACHE_ENDPOINT:
-        required: true
-      OVH_GHA_CACHE_USER_SECRET:
-        required: true
-      OVH_GHA_CACHE_BUCKET_NAME:
-        required: true
   workflow_dispatch:
-
-env:
-  S3_CREDENTIALS: >-
-    ${{ format('{{"endpoint": "{0}", "access_key": "{1}", "secret_key": "{2}", "bucket_name": "{3}"}}',
-        secrets.OVH_GHA_CACHE_ENDPOINT, vars.OVH_GHA_CACHE_USER_SECRET_ID, secrets.OVH_GHA_CACHE_USER_SECRET, secrets.OVH_GHA_CACHE_BUCKET_NAME) }}
 
 jobs:
   files-changed:
@@ -53,14 +41,12 @@ jobs:
         with:
           mise-envs: "ci"
           cache-backend: "github"
-          s3-credentials: ${{ env.S3_CREDENTIALS }}
 
       - id: "go-restore-caches"
         uses: "bckground/actions/cache-go/restore@main"
         with:
           mod-cache-name: "default"
           cache-backend: "github"
-          s3-credentials: ${{ env.S3_CREDENTIALS }}
 
       - name: "Download all go dependencies"
         run: |
@@ -84,4 +70,3 @@ jobs:
         with:
           mod-cache-name: "default"
           cache-backend: "github"
-          s3-credentials: ${{ env.S3_CREDENTIALS }}
