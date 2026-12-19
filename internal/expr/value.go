@@ -3,6 +3,7 @@ package expr
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -84,23 +85,32 @@ func decodeJSON(b []byte) (any, error) {
 
 // DecodeBody decodes a response body or message payload: JSON media types
 // (application/json, +json) are parsed; empty contentType is parsed as JSON if
-// valid, else string; other types are strings; an empty body is nil.
+// valid, else string; other textual types (text/*, XML, form) and unparsable
+// ones are strings; the rest is binary, a standard base64 string; an empty body
+// is nil.
 func DecodeBody(contentType string, body []byte) any {
 	if len(body) == 0 {
 		return nil
 	}
-	isJSON := contentType == ""
-	if !isJSON {
-		if mt, _, err := mime.ParseMediaType(contentType); err == nil {
-			isJSON = mt == "application/json" || strings.HasSuffix(mt, "+json")
-		}
+	mt, _, err := mime.ParseMediaType(contentType)
+	if err != nil && !errors.Is(err, mime.ErrInvalidMediaParameter) {
+		mt = ""
 	}
+	isJSON := contentType == "" || mt == "application/json" || strings.HasSuffix(mt, "+json")
 	if isJSON {
 		if v, err := decodeJSON(body); err == nil {
 			return v
 		}
 	}
+	if !isJSON && mt != "" && !textual(mt) {
+		return base64.StdEncoding.EncodeToString(body)
+	}
 	return validUTF8(string(body))
+}
+
+func textual(mt string) bool {
+	return strings.HasPrefix(mt, "text/") || mt == "application/xml" || strings.HasSuffix(mt, "+xml") ||
+		mt == "application/x-www-form-urlencoded"
 }
 
 // validUTF8 replaces invalid UTF-8 as encoding/json does, so values survive JSON round trips.

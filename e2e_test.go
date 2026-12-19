@@ -3,6 +3,7 @@ package arazzo_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"maps"
@@ -352,6 +353,9 @@ func TestEndToEndFiles(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusCreated)
 			_, _ = io.WriteString(w, `{"id": "d-1"}`)
+		case "GET /documents/d-1/content":
+			w.Header().Set("Content-Type", "application/pdf")
+			_, _ = io.WriteString(w, content)
 		default:
 			http.NotFound(w, r)
 		}
@@ -378,7 +382,8 @@ func TestEndToEndFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[string]any{"id": "d-1"}; !reflect.DeepEqual(out, want) {
+	want := map[string]any{"id": "d-1", "content": base64.StdEncoding.EncodeToString([]byte(content))}
+	if !reflect.DeepEqual(out, want) {
 		t.Errorf("outputs = %#v, want %#v", out, want)
 	}
 }

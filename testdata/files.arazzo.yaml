@@ -24,5 +24,14 @@ workflows:
           - condition: $statusCode == 201
         outputs:
           id: $response.body#/id
+      - stepId: download
+        operationId: download
+        parameters:
+          - {name: id, in: path, value: $steps.upload.outputs.id}
+        successCriteria:
+          - condition: $statusCode == 200
+        outputs:
+          content: $response.body
     outputs:
       id: $steps.upload.outputs.id
+      content: $steps.download.outputs.content

@@ -98,6 +98,17 @@ func TestDecodeBody(t *testing.T) {
 		{"invalid utf-8 text", "text/plain", "a\xffb", "a\uFFFDb"},
 		{"invalid utf-8 not json", "", "a\xffb", "a\uFFFDb"},
 		{"invalid utf-8 json string", "application/json", "\"a\xffb\"", "a\uFFFDb"},
+		{"binary", "application/octet-stream", "\x00\xff\xfe", "AP/+"},
+		{"binary padded", "image/png", "\x89P", "iVA="},
+		{"binary upper case type", "Application/PDF", "%PDF", "JVBERg=="},
+		{"binary looks like json", "application/octet-stream", `{}`, "e30="},
+		{"xml", "application/xml", "<a>\xff</a>", "<a>\uFFFD</a>"},
+		{"text xml", "text/xml", "<a/>", "<a/>"},
+		{"plus xml", "application/atom+xml", "<a/>", "<a/>"},
+		{"form", "application/x-www-form-urlencoded", "a=1", "a=1"},
+		{"text html", "text/html; charset=utf-8", "<p>", "<p>"},
+		{"bad parameter", "text/plain; x", "hi", "hi"},
+		{"empty body binary", "application/octet-stream", ``, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

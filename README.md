@@ -75,7 +75,7 @@ if err != nil {
 return exec.Run(ctx, map[string]any{"petId": 42})
 ```
 
-Numbers in outputs are `json.Number`.
+Numbers in outputs are `json.Number`. A response body that is not JSON, XML, `text/*` or form data is a base64 string.
 
 ## Under a durable execution engine
 
