@@ -40,7 +40,13 @@ func TestFileBody(t *testing.T) {
 		wantType       string
 		wantLength     int64
 	}{
-		{"step type wins", "application/pdf", File{ContentType: "x/y", Size: 3, Body: stream("abc")}, "application/pdf", 3},
+		{
+			"step type wins",
+			"application/pdf",
+			File{ContentType: "x/y", Size: 3, Body: stream("abc")},
+			"application/pdf",
+			3,
+		},
 		{"any range", "*/*", File{ContentType: "image/png", Size: 3, Body: stream("abc")}, "image/png", 3},
 		{"type range", "image/*", File{Size: 3, Body: stream("abc")}, "application/octet-stream", 3},
 		{"no step type", "", File{ContentType: "text/csv", Size: 3, Body: stream("abc")}, "text/csv", 3},
@@ -177,7 +183,12 @@ func TestFileMisplaced(t *testing.T) {
 		{"json nested", "application/json", map[string]any{"a": []any{f}}, `"/a/0"`},
 		{"form", "application/x-www-form-urlencoded", map[string]any{"a/b": f}, `"/a~1b"`},
 		{"multipart object member", "multipart/form-data", map[string]any{"a": map[string]any{"b": f}}, `"/a/b"`},
-		{"multipart array object", "multipart/form-data", map[string]any{"a": []any{map[string]any{"b": f}}}, `"/a/0/b"`},
+		{
+			"multipart array object",
+			"multipart/form-data",
+			map[string]any{"a": []any{map[string]any{"b": f}}},
+			`"/a/0/b"`,
+		},
 		{"multipart root", "multipart/form-data", f, "object"},
 		{"multipart other type", "multipart/form-data", map[string]any{"a": 1.5}, `"/a"`},
 	}

@@ -102,7 +102,11 @@ func encodeBody(b *engine.Body) (encodedBody, error) {
 func noFile(mt string, v any, at string) error {
 	switch v := v.(type) {
 	case File:
-		return fmt.Errorf("httpclient: %s body: File at %q: a File must be the whole body or a multipart member", mt, at)
+		return fmt.Errorf(
+			"httpclient: %s body: File at %q: a File must be the whole body or a multipart member",
+			mt,
+			at,
+		)
 	case []any:
 		for i, e := range v {
 			if err := noFile(mt, e, at+"/"+strconv.Itoa(i)); err != nil {
