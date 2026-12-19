@@ -3,8 +3,10 @@ package arazzo_test
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -92,8 +94,33 @@ func newAPI(t *testing.T) *api {
 // workflow loads the fixtures from disk and compiles the adopt workflow.
 func workflow(t *testing.T, a *api, maxRetryDelay time.Duration) (*engine.Workflow, engine.Clients) {
 	t.Helper()
+	w, sources := load(t, "adopt.arazzo.yaml", "adopt", maxRetryDelay)
+	hc := a.Client() // sets a.URL
+	client, err := httpclient.New(sources.Get("adoptions").OpenAPI,
+		httpclient.ClientOptions.BaseURL(a.URL),
+		httpclient.ClientOptions.HTTPClient(hc),
+		httpclient.ClientOptions.Secrets(func(_ context.Context, key string) (string, error) {
+			if key != "api_key" {
+				return "", httpclient.ErrSecretNotFound
+			}
+			return apiKey, nil
+		}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w, engine.Clients{"adoptions": client}
+}
+
+// load reads file from testdata and compiles its workflow workflowID.
+func load(
+	t *testing.T,
+	file, workflowID string,
+	maxRetryDelay time.Duration,
+) (*engine.Workflow, *arazzo.SourceDocuments) {
+	t.Helper()
 	ctx := context.Background()
-	path, err := filepath.Abs(filepath.Join("testdata", "adopt.arazzo.yaml"))
+	path, err := filepath.Abs(filepath.Join("testdata", file))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,26 +140,12 @@ func workflow(t *testing.T, a *api, maxRetryDelay time.Duration) (*engine.Workfl
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := engine.Compile(ctx, d, "adopt",
+	w, err := engine.Compile(ctx, d, workflowID,
 		engine.Config{MaxRetryDelay: maxRetryDelay})
 	if err != nil {
 		t.Fatal(err)
 	}
-	hc := a.Client() // sets a.URL
-	client, err := httpclient.New(sources.Get("adoptions").OpenAPI,
-		httpclient.ClientOptions.BaseURL(a.URL),
-		httpclient.ClientOptions.HTTPClient(hc),
-		httpclient.ClientOptions.Secrets(func(_ context.Context, key string) (string, error) {
-			if key != "api_key" {
-				return "", httpclient.ErrSecretNotFound
-			}
-			return apiKey, nil
-		}),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return w, engine.Clients{"adoptions": client}
+	return w, sources
 }
 
 // recorder keeps what crosses the engine boundary.
@@ -302,4 +315,75 @@ func TestEndToEndReplay(t *testing.T) {
 		}
 	}
 	noSecret(t, out)
+}
+
+// attach puts a File in place of a multipart payload's "file" member, as a
+// host streaming files from storage would.
+type attach struct {
+	engine.Client
+	file func() httpclient.File
+}
+
+func (a attach) Do(ctx context.Context, c engine.Call) (engine.Result, error) {
+	if c.Body != nil && strings.HasPrefix(c.Body.ContentType, "multipart/") {
+		payload := maps.Clone(c.Body.Payload.(map[string]any))
+		payload["file"] = a.file()
+		c.Body = &engine.Body{ContentType: c.Body.ContentType, Payload: payload}
+	}
+	return a.Client.Do(ctx, c)
+}
+
+func TestEndToEndFiles(t *testing.T) {
+	content := "%PDF-1.7\n\x00\xff\xfe"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /documents":
+			f, h, err := r.FormFile("file")
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			got, _ := io.ReadAll(f)
+			if string(got) != content || h.Filename != "report.pdf" ||
+				h.Header.Get("Content-Type") != "application/pdf" || r.FormValue("title") != "Q4" ||
+				r.ContentLength < 0 {
+				http.Error(w, "unexpected upload", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"id": "d-1"}`)
+		case "GET /documents/d-1/content":
+			w.Header().Set("Content-Type", "application/pdf")
+			_, _ = io.WriteString(w, content)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	w, sources := load(t, "files.arazzo.yaml", "upload", time.Second)
+	client, err := httpclient.New(sources.Get("documents").OpenAPI, httpclient.ClientOptions.BaseURL(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec, err := w.Bind(engine.Clients{"documents": attach{client, func() httpclient.File {
+		return httpclient.File{
+			Name:        "report.pdf",
+			ContentType: "application/pdf",
+			Size:        int64(len(content)),
+			Body:        strings.NewReader(content),
+		}
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Run(context.Background(), map[string]any{"title": "Q4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"id": "d-1", "content": base64.StdEncoding.EncodeToString([]byte(content))}
+	if !reflect.DeepEqual(out, want) {
+		t.Errorf("outputs = %#v, want %#v", out, want)
+	}
 }

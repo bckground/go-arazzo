@@ -75,7 +75,7 @@ if err != nil {
 return exec.Run(ctx, map[string]any{"petId": 42})
 ```
 
-Numbers in outputs are `json.Number`.
+Numbers in outputs are `json.Number`. A response body that is not JSON, XML, `text/*` or form data is a base64 string.
 
 ## Under a durable execution engine
 
@@ -155,6 +155,21 @@ it makes the call, so nothing secret reaches machine state, snapshots or a host'
 - No login flows: supply tokens, not credentials to obtain them.
 - When a scheme was applied, a redirect to another origin is not followed; the redirect response is the result.
 
+## Files
+
+An `httpclient.File` request body streams from its `io.Reader`. Workflow values never hold one: a client wrapping
+`httpclient` puts it in the `Call`'s body payload. Its `Body` is read once, so give each call a fresh `File`.
+
+- Whole body: `Size` sets `Content-Length`; -1 sends it chunked. The `Content-Type` is the step's, or the `File`'s
+  when the step's is empty or a range such as `*/*`.
+- `multipart/form-data`: the payload is an object, one part per member in key order. A `File` is a file part;
+  strings, numbers and booleans are text parts; objects are JSON parts; an array is one part per item; null is
+  skipped.
+- A `File` anywhere else is an error.
+
+`ClientOptions.ResponseBody` reads response bodies instead of `httpclient`: for example, to stream a download to
+storage and give the workflow a reference to it.
+
 ## Imported workflows
 
 Workflows in other Arazzo documents need one `engine.Document` per `arazzo`-type source description, in
@@ -166,7 +181,6 @@ Workflows in other Arazzo documents need one `engine.Document` per `arazzo`-type
 - No XPath; no payload replacements on XML bodies.
 - JSONPath is RFC 9535 only.
 - AsyncAPI 3.x only, and no bundled AsyncAPI client.
-- No `multipart/form-data` bodies in `httpclient`.
 - Only `receive` steps run concurrently.
 - Syntax errors in conditions fail compilation.
 - A workflow that loops 10,000 times without making a call or sleeping fails with kind `loop`.

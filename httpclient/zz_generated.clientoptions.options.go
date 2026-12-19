@@ -140,3 +140,29 @@ func (clientOptionNamespace) Certificates(o CertificateFunc) ClientOption {
 		o: o,
 	}
 }
+
+type clientOptionResponseBodyImpl struct {
+	o ResponseBodyFunc
+}
+
+func (o clientOptionResponseBodyImpl) apply(c *clientOptions) error {
+	c.ResponseBody = o.o
+	return nil
+}
+
+func (o clientOptionResponseBodyImpl) String() string {
+	name := "ResponseBody"
+
+	// hack to avoid go vet error about passing a function to Sprintf
+	var value interface{} = o.o
+	return fmt.Sprintf("%s: %+v", name, value)
+}
+
+/*
+ResponseBody reads each response's body for the Result.
+*/
+func (clientOptionNamespace) ResponseBody(o ResponseBodyFunc) ClientOption {
+	return clientOptionResponseBodyImpl{
+		o: o,
+	}
+}
