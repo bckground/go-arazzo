@@ -48,13 +48,20 @@ type SecretFunc func(ctx context.Context, key string) (string, error)
 // ErrSecretNotFound when key has no certificate.
 type CertificateFunc func(ctx context.Context, key string) (*tls.Certificate, error)
 
+// ResponseBodyFunc reads resp.Body for the Result: the bytes Result.Body
+// carries and the content type they decode by. Without one, the body is
+// read whole and decodes by the response's Content-Type. It must not
+// close resp.Body.
+type ResponseBodyFunc func(ctx context.Context, resp *http.Response) (body []byte, contentType string, err error)
+
 // Client implements engine.Client over HTTP.
 type Client struct {
-	doc     *openapi.OpenAPI
-	baseURL string
-	hc      *http.Client
-	secrets SecretFunc
-	certs   CertificateFunc
+	doc      *openapi.OpenAPI
+	baseURL  string
+	hc       *http.Client
+	secrets  SecretFunc
+	certs    CertificateFunc
+	readBody ResponseBodyFunc
 
 	mu   sync.Mutex
 	mtls map[string]*http.Client
@@ -84,12 +91,13 @@ func New(doc *openapi.OpenAPI, opts ...ClientOption) (*Client, error) {
 		hc = &http.Client{}
 	}
 	c := &Client{
-		doc:     doc,
-		baseURL: strings.TrimRight(base, "/"),
-		hc:      hc,
-		secrets: o.Secrets,
-		certs:   o.Certificates,
-		mtls:    map[string]*http.Client{},
+		doc:      doc,
+		baseURL:  strings.TrimRight(base, "/"),
+		hc:       hc,
+		secrets:  o.Secrets,
+		certs:    o.Certificates,
+		readBody: o.ResponseBody,
+		mtls:     map[string]*http.Client{},
 	}
 	if declaresMutualTLS(doc) {
 		if _, err := c.baseTransport(); err != nil {
@@ -165,7 +173,13 @@ func (c *Client) Do(ctx context.Context, call engine.Call) (engine.Result, error
 		return engine.Result{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
+	var body []byte
+	contentType := resp.Header.Get("Content-Type")
+	if c.readBody != nil {
+		body, contentType, err = c.readBody(ctx, resp)
+	} else {
+		body, err = io.ReadAll(resp.Body)
+	}
 	if err != nil {
 		return engine.Result{}, err
 	}
@@ -173,7 +187,7 @@ func (c *Client) Do(ctx context.Context, call engine.Call) (engine.Result, error
 		Status:      resp.StatusCode,
 		Headers:     resp.Header,
 		Body:        body,
-		ContentType: resp.Header.Get("Content-Type"),
+		ContentType: contentType,
 		URL:         redactedURL(resp.Request.URL.String(), req.redact),
 	}, nil
 }

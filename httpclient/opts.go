@@ -12,4 +12,6 @@ type clientOptions struct {
 	Secrets SecretFunc
 	// sets the client certificate lookup for mutualTLS schemes.
 	Certificates CertificateFunc
+	// reads each response's body for the Result.
+	ResponseBody ResponseBodyFunc
 }

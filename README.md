@@ -167,6 +167,9 @@ An `httpclient.File` request body streams from its `io.Reader`. Workflow values 
   skipped.
 - A `File` anywhere else is an error.
 
+`ClientOptions.ResponseBody` reads response bodies instead of `httpclient`: for example, to stream a download to
+storage and give the workflow a reference to it.
+
 ## Imported workflows
 
 Workflows in other Arazzo documents need one `engine.Document` per `arazzo`-type source description, in

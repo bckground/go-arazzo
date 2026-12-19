@@ -3,6 +3,9 @@ package httpclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -240,5 +243,40 @@ func TestBody(t *testing.T) {
 				t.Fatalf("body = %q, want %q", body, tt.wantBody)
 			}
 		})
+	}
+}
+
+func TestResponseBody(t *testing.T) {
+	srv, _ := newServer(t)
+	call := engine.Call{Kind: engine.KindHTTP, Operation: engine.Operation{Method: "get", Path: "/"}}
+	var seen string
+	c, err := New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL),
+		ClientOptions.ResponseBody(func(_ context.Context, resp *http.Response) ([]byte, string, error) {
+			b, err := io.ReadAll(resp.Body)
+			seen = string(b)
+			return []byte(`{"ref":"r-1"}`), "application/json", err
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.Do(context.Background(), call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seen != "hello" || string(res.Body) != `{"ref":"r-1"}` || res.ContentType != "application/json" ||
+		res.Status != 418 || res.Headers["Content-Type"][0] != "text/plain" {
+		t.Fatalf("seen %q, result = %+v", seen, res)
+	}
+
+	boom := errors.New("boom")
+	c, err = New(parseDoc(t, emptyDoc), ClientOptions.BaseURL(srv.URL),
+		ClientOptions.ResponseBody(func(context.Context, *http.Response) ([]byte, string, error) {
+			return nil, "", boom
+		}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Do(context.Background(), call); !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want %v", err, boom)
 	}
 }
