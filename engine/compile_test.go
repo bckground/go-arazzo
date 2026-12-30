@@ -687,9 +687,9 @@ func TestCompileYAMLAliases(t *testing.T) {
 }
 
 // TestCompileNodeBudget: a value reused by many steps is converted for each,
-// within one budget per Compile call.
+// within one budget per Compile call. It measures the process's allocations,
+// so it runs alone, before the parallel tests.
 func TestCompileNodeBudget(t *testing.T) {
-	t.Parallel()
 	doc := func(params []string, steps int) string {
 		var b strings.Builder
 		b.WriteString(head10 + "workflows:\n  - workflowId: w\n    parameters:\n")

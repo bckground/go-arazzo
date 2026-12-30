@@ -97,6 +97,19 @@ func (Sleep) effect() {}
 type Outcome struct {
 	Outputs map[string]any `json:"outputs"`
 	Failure *Failure       `json:"failure"`
+	// Compensations lists, newest first, the noted compensations that failed
+	// or did not run. Empty unless Failure is set.
+	Compensations []Compensation `json:"compensations,omitempty"`
+}
+
+// Compensation is a noted compensation: the workflow Target, run with Inputs,
+// compensates Step of Workflow.
+type Compensation struct {
+	Workflow string         `json:"workflow"` // the workflow whose step it compensates, as in Call.Workflow
+	Step     string         `json:"step"`
+	Target   string         `json:"target"` // the compensation workflow, as in Call.Workflow
+	Inputs   map[string]any `json:"inputs"`
+	Failure  *Failure       `json:"failure"` // why it failed; nil: it did not run
 }
 
 // FailureKind classifies a Failure: criteria, call, dependency, input, subworkflow, detour or loop.

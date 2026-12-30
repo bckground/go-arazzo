@@ -13,7 +13,7 @@ import (
 )
 
 // snapshotVersion is the snapshot format version.
-const snapshotVersion = 1
+const snapshotVersion = 2
 
 // snapshotHeader identifies what a snapshot can be restored into.
 type snapshotHeader struct {
@@ -80,6 +80,15 @@ func (w *Workflow) check(st *machineState) error {
 			return fmt.Errorf("completed workflow %q unknown", id)
 		}
 	}
+	if st.Stopped && len(st.Compensations) == 0 {
+		return errors.New("stopped without a failed compensation")
+	}
+	if st.Outcome != nil && len(st.Compensations) > 0 {
+		return errors.New("compensations pending after the outcome")
+	}
+	if st.Outcome != nil && st.Outcome.Failure == nil && len(st.Outcome.Compensations) > 0 {
+		return errors.New("compensations reported without a failure")
+	}
 	seqs := map[int]bool{}
 	calls := map[int]bool{} // pending calls not yet claimed by an in-flight step
 	sleeps := 0
@@ -102,11 +111,35 @@ func (w *Workflow) check(st *machineState) error {
 	if len(st.Frames) > 0 && len(st.Pending) == 0 {
 		return errors.New("nothing pending")
 	}
+	inRun := false // a compensation run has started at or below this frame
 	for i := range st.Frames {
 		f := &st.Frames[i]
 		fl := w.flows[f.Workflow]
 		if fl == nil {
 			return fmt.Errorf("frame workflow %q unknown", f.Workflow)
+		}
+		for _, c := range f.Compensations {
+			if w.flows[c.Target] == nil {
+				return fmt.Errorf("workflow %q: compensation target %q unknown", f.Workflow, c.Target)
+			}
+		}
+		if f.Return == returnCompensation {
+			switch {
+			case i == 0 || st.Frames[i-1].Failing == nil:
+				return fmt.Errorf("workflow %q: compensation of a workflow that is not failing", f.Workflow)
+			case len(st.Frames[i-1].Compensations) == 0:
+				return fmt.Errorf("workflow %q: compensation with none noted", f.Workflow)
+			}
+			inRun = true
+		}
+		if inRun && len(f.Compensations) > 0 {
+			return fmt.Errorf("workflow %q: compensations noted in a compensation run", f.Workflow)
+		}
+		if f.Failing != nil && (i == len(st.Frames)-1 || st.Frames[i+1].Return != returnCompensation) {
+			return fmt.Errorf("failing workflow %q runs no compensation", f.Workflow)
+		}
+		if f.Failing != nil && len(f.InFlight) > 0 {
+			return fmt.Errorf("failing workflow %q has in-flight steps", f.Workflow)
 		}
 		for _, r := range f.Replaced {
 			if w.flows[r.Workflow] == nil {

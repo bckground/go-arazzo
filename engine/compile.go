@@ -36,7 +36,11 @@ func compile(ctx context.Context, doc Document, workflowID string, cfg Config) (
 	if doc.d.arazzo.Workflows.Find(workflowID) == nil {
 		return nil, &CompileError{Findings: []Finding{{Workflow: workflowID, Message: "workflow not found"}}}
 	}
-	root := &unit{doc: doc, ver: version(doc.d.arazzo.Arazzo)}
+	fork, err := isFork(doc.d.arazzo.Arazzo)
+	if err != nil {
+		return nil, &CompileError{Findings: []Finding{{Field: "arazzo", Message: err.Error(), Err: ErrUnsupported}}}
+	}
+	root := &unit{doc: doc, ver: version(doc.d.arazzo.Arazzo), fork: fork}
 	c := &compiler{
 		used: map[string]map[string]SecurityScheme{}, types: map[string]SourceType{},
 		flows: map[string]*flow{}, units: map[string]*unit{"": root}, queue: []named{{root, workflowID}},
@@ -98,6 +102,7 @@ type unit struct {
 	path   string // import names from the root, joined by "/"; empty for the root
 	doc    Document
 	ver    expr.Version
+	fork   bool // the document's arazzo version carries the fork marker
 }
 
 // qualify prefixes a workflow ID or source description name of u with u's
@@ -214,8 +219,10 @@ func (c *compiler) imported(l loc, field, name string) *unit {
 	var u *unit
 	if fs := validate(doc, path); len(fs) > 0 {
 		c.findings = append(c.findings, fs...)
+	} else if fork, err := isFork(doc.d.arazzo.Arazzo); err != nil {
+		c.fail(l, field, fmt.Errorf("imported document %q: %w", path, err))
 	} else {
-		u = &unit{parent: c.unit, name: name, path: path, doc: doc, ver: version(doc.d.arazzo.Arazzo)}
+		u = &unit{parent: c.unit, name: name, path: path, doc: doc, ver: version(doc.d.arazzo.Arazzo), fork: fork}
 	}
 	c.units[path] = u
 	return u

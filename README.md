@@ -176,6 +176,53 @@ Workflows in other Arazzo documents need one `engine.Document` per `arazzo`-type
 `Document.Imports`. Their names are prefixed with the import path: workflow `billing/charge`, client key
 `billing/ledger`.
 
+## Compensations
+
+Arazzo has no way to undo a step once a later one fails. This engine reads a fork of Arazzo that does. A fork
+document says so in its version:
+
+```yaml
+arazzo: 1.1.0-bckground.1
+```
+
+A step, or a workflow, may then name a compensation: a workflow that undoes it.
+
+```yaml
+workflows:
+  - workflowId: placeOrder
+    steps:
+      - stepId: charge
+        operationId: charge
+        compensation:
+          workflowId: refund
+          parameters:
+            - {name: chargeId, value: $response.body#/id}
+      - stepId: confirm
+        operationId: confirm
+        outputs: {orderId: $response.body#/id}
+    compensation:
+      workflowId: cancelOrder
+      parameters:
+        - {name: orderId, value: $steps.confirm.outputs.orderId}
+```
+
+- When a workflow fails, the compensations of its steps that succeeded run, newest first. Then the failure proceeds
+  as usual: a caller's retry starts clean.
+- `parameters` are read when the step succeeds. They become the compensation workflow's inputs.
+- A step that fails notes nothing, even if its call, or the workflow it ran, took effect. Handle that in the step's
+  `onFailure`.
+- Once a workflow completes, its steps' compensations are gone. If its caller fails later, what runs is the
+  compensation of the calling step, else the workflow's own, else nothing.
+- If a compensation fails, the run fails and no further compensation runs. A workflow with
+  `onCompensationFailure: continue` runs its remaining ones anyway.
+- `Outcome.Compensations` and `WorkflowError.Compensations` list every compensation that failed or did not run, with
+  its inputs.
+- Nothing is compensated inside a compensation. Give a compensation its own `onFailure` retries instead.
+- A completed `dependsOn` workflow is not compensated. One that fails part-way compensates its own steps first.
+
+A plain document that uses these fields does not compile. A fork document does not compile with any other field
+Arazzo does not define on a workflow or step, `x-*` extensions aside.
+
 ## Limits
 
 - No XPath; no payload replacements on XML bodies.
@@ -185,6 +232,7 @@ Workflows in other Arazzo documents need one `engine.Document` per `arazzo`-type
 - Syntax errors in conditions fail compilation.
 - A workflow that loops 10,000 times without making a call or sleeping fails with kind `loop`.
 - `Compile` calls run one at a time, process-wide.
+- A snapshot taken before compensations existed (format version 1) cannot be restored.
 
 ## Development
 

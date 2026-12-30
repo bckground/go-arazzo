@@ -90,6 +90,11 @@ func stepRefs(st *step, params, inputs []param, acts []action, index map[string]
 	for _, o := range st.outputs {
 		readers = append(readers, o.value)
 	}
+	if st.compensation != nil {
+		for _, p := range st.compensation.inputs {
+			readers = append(readers, p.value)
+		}
+	}
 	for _, a := range acts {
 		for _, c := range a.criteria {
 			readers = append(readers, c)

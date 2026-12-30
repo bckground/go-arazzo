@@ -10,26 +10,29 @@ import (
 type returnKind string
 
 const (
-	returnNone       returnKind = ""           // root frame
-	returnStep       returnKind = "step"       // settles the caller's active step
-	returnDetour     returnKind = "detour"     // resumes the caller's retry
-	returnDependency returnKind = "dependency" // lets the dependent proceed
+	returnNone         returnKind = ""             // root frame
+	returnStep         returnKind = "step"         // settles the caller's active step
+	returnDetour       returnKind = "detour"       // resumes the caller's retry
+	returnDependency   returnKind = "dependency"   // lets the dependent proceed
+	returnCompensation returnKind = "compensation" // a compensation run of the frame below
 )
 
 // frame is one running workflow.
 type frame struct {
-	Workflow string                    `json:"workflow"`
-	Inputs   map[string]any            `json:"inputs"`
-	Return   returnKind                `json:"return,omitempty"`
-	Replaced []replaced                `json:"replaced,omitempty"` // workflows this frame replaced by tail call: the latest run of each, in order
-	Deps     int                       `json:"deps"`               // dependencies handled so far
-	Step     int                       `json:"step"`               // index of the current step
-	Attempt  int                       `json:"attempt"`            // attempt of the current step activation
-	Retries  map[string]int            `json:"retries,omitempty"`  // retries taken in this activation, by action name
-	Detour   *detour                   `json:"detour,omitempty"`   // retry detour due or running
-	Join     *activation               `json:"join,omitempty"`     // set while the current step re-runs blocking for a join: the activation to resume
-	InFlight []inflight                `json:"inFlight,omitempty"` // receive steps started without blocking, in start order
-	Outputs  map[string]map[string]any `json:"outputs"`            // step outputs by step ID
+	Workflow      string                    `json:"workflow"`
+	Inputs        map[string]any            `json:"inputs"`
+	Return        returnKind                `json:"return,omitempty"`
+	Replaced      []replaced                `json:"replaced,omitempty"`      // workflows this frame replaced by tail call: the latest run of each, in order
+	Deps          int                       `json:"deps"`                    // dependencies handled so far
+	Step          int                       `json:"step"`                    // index of the current step
+	Attempt       int                       `json:"attempt"`                 // attempt of the current step activation
+	Retries       map[string]int            `json:"retries,omitempty"`       // retries taken in this activation, by action name
+	Detour        *detour                   `json:"detour,omitempty"`        // retry detour due or running
+	Join          *activation               `json:"join,omitempty"`          // set while the current step re-runs blocking for a join: the activation to resume
+	InFlight      []inflight                `json:"inFlight,omitempty"`      // receive steps started without blocking, in start order
+	Outputs       map[string]map[string]any `json:"outputs"`                 // step outputs by step ID
+	Compensations []Compensation            `json:"compensations,omitempty"` // noted, oldest first
+	Failing       *Failure                  `json:"failing,omitempty"`       // set while compensating: the failure held
 }
 
 // replaced is a workflow that ended by tail call, recorded as completed when the chain succeeds.
@@ -113,12 +116,13 @@ func (m *Machine) tailCall(f *frame, s *step, id string, inputs map[string]any) 
 	rep := slices.DeleteFunc(slices.Clone(f.Replaced), func(r replaced) bool { return r.Workflow == f.Workflow })
 	rep = append(rep, replaced{Workflow: f.Workflow, Inputs: f.Inputs, Steps: succeeded(f)})
 	*f = frame{
-		Workflow: id,
-		Inputs:   in,
-		Return:   f.Return,
-		Replaced: rep,
-		Attempt:  1,
-		Outputs:  map[string]map[string]any{},
+		Workflow:      id,
+		Inputs:        in,
+		Return:        f.Return,
+		Replaced:      rep,
+		Attempt:       1,
+		Outputs:       map[string]map[string]any{},
+		Compensations: f.Compensations,
 	}
 }
 
@@ -133,10 +137,14 @@ func (m *Machine) targetInputs(f *frame, s *step, id string, inputs map[string]a
 	return in, true
 }
 
-// succeed ends the top frame's workflow successfully. Its in-flight steps are joined.
+// succeed ends the top frame's workflow successfully. Its in-flight steps are
+// joined. Its noted compensations are dropped with it; what awaits it may note
+// the workflow's own.
 func (m *Machine) succeed() {
 	f, fl := m.top()
-	outs := evalOutputs(fl.outputs, m.scope(f, fl))
+	sc := m.scope(f, fl)
+	outs := evalOutputs(fl.outputs, sc)
+	offer := m.offer(fl, sc)
 	for _, r := range f.Replaced {
 		m.st.Completed[r.Workflow] = run{Inputs: r.Inputs, Outputs: outs, Steps: r.Steps}
 	}
@@ -149,20 +157,37 @@ func (m *Machine) succeed() {
 	p, pfl := m.top()
 	switch done.Return {
 	case returnStep:
-		sc := m.scope(p, pfl)
-		sc.Outputs = outs
-		m.settle(stepResult{sc: sc})
+		psc := m.scope(p, pfl)
+		psc.Outputs = outs
+		m.settle(stepResult{sc: psc, offer: offer})
 	case returnDetour:
 		p.Detour = nil
+		if offer != nil {
+			p.addCompensation(pfl.steps[p.Step], *offer)
+		}
+	case returnCompensation:
+		p.Compensations = p.Compensations[:len(p.Compensations)-1]
 	}
 }
 
-// fail ends the top frame's workflow with failure, cancelling its in-flight steps.
+// fail ends the top frame's workflow with failure, cancelling its in-flight
+// steps. Its noted compensations run first: the frame stays, failing, until
+// compensate has gone through them.
 func (m *Machine) fail(failure Failure) {
-	done := m.pop()
-	m.cancel(&done)
+	f, _ := m.top()
+	m.cancel(f)
+	if len(f.Compensations) > 0 {
+		f.Failing = &failure
+		return
+	}
+	m.propagate(m.pop(), failure)
+}
+
+// propagate hands the failure of the popped frame done to what awaits it.
+func (m *Machine) propagate(done frame, failure Failure) {
 	if len(m.st.Frames) == 0 {
-		m.st.Outcome = &Outcome{Failure: &failure}
+		m.st.Outcome = &Outcome{Failure: &failure, Compensations: m.st.Compensations}
+		m.st.Compensations, m.st.Stopped = nil, false
 		return
 	}
 	p, pfl := m.top()
@@ -180,6 +205,8 @@ func (m *Machine) fail(failure Failure) {
 		)
 	case returnDependency:
 		m.fail(Failure{Workflow: p.Workflow, Kind: FailureDependency, Message: "dependency " + failureText(failure)})
+	case returnCompensation:
+		m.compensationFailed(p, failure)
 	}
 }
 

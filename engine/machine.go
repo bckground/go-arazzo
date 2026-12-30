@@ -17,11 +17,13 @@ type Machine struct {
 
 // machineState is all a machine knows: plain, JSON-serializable data.
 type machineState struct {
-	NextSeq   int            `json:"nextSeq"`
-	Frames    []frame        `json:"frames"`
-	Pending   []effect       `json:"pending"`
-	Completed map[string]run `json:"completed"` // most recent successful run per qualified workflow ID
-	Outcome   *Outcome       `json:"outcome,omitempty"`
+	NextSeq       int            `json:"nextSeq"`
+	Frames        []frame        `json:"frames"`
+	Pending       []effect       `json:"pending"`
+	Completed     map[string]run `json:"completed"` // most recent successful run per qualified workflow ID
+	Outcome       *Outcome       `json:"outcome,omitempty"`
+	Compensations []Compensation `json:"compensations,omitempty"` // noted compensations that failed or did not run, newest first
+	Stopped       bool           `json:"stopped,omitempty"`       // no further compensation runs
 }
 
 // effect is one pending effect: exactly one field is set.
@@ -63,6 +65,7 @@ func (m *Machine) Outcome() (Outcome, bool) {
 		f := *o.Failure
 		o.Failure = &f
 	}
+	o.Compensations = cloneCompensations(o.Compensations)
 	return o, true
 }
 
@@ -112,17 +115,23 @@ const maxTransitions = 10000
 // advance runs the top frame until it awaits an effect or the machine
 // finishes: dependencies first, then a due detour, then the current step, or
 // at the workflow's end its in-flight steps, in document order. Every step
-// start is prepared first. A detour to an in-flight step adopts that run. It counts the
-// transitions since the last effect emitted.
+// start is prepared first. A detour to an in-flight step adopts that run. A
+// failing frame runs its noted compensations first. It counts the transitions
+// since the last effect emitted.
 func (m *Machine) advance() {
 	for n := 0; m.st.Outcome == nil && !m.blocked(); n++ {
 		f, fl := m.top()
 		if n == maxTransitions {
-			m.abort(f, fl)
-			return
+			if !m.abort(f, fl) {
+				return
+			}
+			n = 0
+			continue
 		}
 		seq := m.st.NextSeq
 		switch {
+		case f.Failing != nil:
+			m.compensate(f)
 		case f.Deps < len(fl.deps):
 			dep := fl.deps[f.Deps]
 			f.Deps++
@@ -176,8 +185,11 @@ func (m *Machine) advance() {
 	}
 }
 
-// abort fails the whole run, consulting no failure actions.
-func (m *Machine) abort(f *frame, fl *flow) {
+// abort ends a loop that emits no effect, consulting no failure actions.
+// Outside a compensation run the whole run fails, and every noted compensation
+// is reported as not run. In one, that compensation fails and no further
+// compensation runs; abort then reports true: the run goes on failing.
+func (m *Machine) abort(f *frame, fl *flow) bool {
 	failure := Failure{
 		Workflow: f.Workflow, Kind: FailureLoop,
 		Message: fmt.Sprintf("%d transitions without an effect", maxTransitions),
@@ -185,8 +197,23 @@ func (m *Machine) abort(f *frame, fl *flow) {
 	if i := f.active(); f.Deps == len(fl.deps) && i < len(fl.steps) {
 		failure.Step = fl.steps[i].id
 	}
-	m.st.Frames, m.st.Pending = nil, nil
-	m.st.Outcome = &Outcome{Failure: &failure}
+	k := slices.IndexFunc(m.st.Frames, func(fr frame) bool { return fr.Return == returnCompensation })
+	if k < 0 {
+		for i := len(m.st.Frames) - 1; i >= 0; i-- {
+			m.skip(&m.st.Frames[i])
+		}
+		m.st.Outcome = &Outcome{Failure: &failure, Compensations: m.st.Compensations}
+		m.st.Frames, m.st.Pending, m.st.Compensations, m.st.Stopped = nil, nil, nil, false
+		return false
+	}
+	for i := len(m.st.Frames) - 1; i >= k; i-- {
+		m.cancel(&m.st.Frames[i])
+	}
+	m.st.Frames = m.st.Frames[:k]
+	p, _ := m.top()
+	m.compensationFailed(p, failure)
+	m.st.Stopped = true
+	return true
 }
 
 // begin starts an attempt of step s: emits its call, or enters its workflow.

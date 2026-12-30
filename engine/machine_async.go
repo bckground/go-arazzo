@@ -134,6 +134,9 @@ func (m *Machine) adopt(f *frame, fl *flow, k int) {
 	s := fl.steps[inf.Step]
 	if inf.Settled.Failure == nil {
 		f.Outputs[s.id] = inf.Settled.Outputs
+		sc := m.scope(f, fl)
+		sc.Message, sc.Outputs = inf.Settled.Message.scope(), inf.Settled.Outputs
+		m.note(f, s, sc, nil)
 	}
 	m.endDetour(f, fl, s, inf.Settled.Failure)
 }
@@ -161,6 +164,7 @@ func (m *Machine) join(f *frame, fl *flow, k int) {
 	if st.Failure == nil {
 		f.Outputs[s.id] = st.Outputs
 		sc.Outputs = st.Outputs
+		m.note(f, s, sc, nil)
 		switch taken := successAction(s, sc); {
 		case taken == nil:
 		case taken.kind == actionEnd:

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -385,5 +387,52 @@ func TestEndToEndFiles(t *testing.T) {
 	want := map[string]any{"id": "d-1", "content": base64.StdEncoding.EncodeToString([]byte(content))}
 	if !reflect.DeepEqual(out, want) {
 		t.Errorf("outputs = %#v, want %#v", out, want)
+	}
+}
+
+// TestEndToEndCompensation: the charge succeeds, shipping fails, and the
+// refund reaches the server with the charge's ID.
+func TestEndToEndCompensation(t *testing.T) {
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key := r.Method + " " + r.URL.Path
+		mu.Lock()
+		seen = append(seen, key)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch key {
+		case "POST /charges":
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"id": "c-3"}`)
+		case "POST /shipments":
+			w.WriteHeader(http.StatusConflict)
+			_, _ = io.WriteString(w, `{}`)
+		case "DELETE /charges/c-3":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	w, sources := load(t, "compensate.arazzo.yaml", "placeOrder", time.Second)
+	client, err := httpclient.New(sources.Get("shop").OpenAPI, httpclient.ClientOptions.BaseURL(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec, err := w.Bind(engine.Clients{"shop": client})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = exec.Run(context.Background(), nil)
+	var we *engine.WorkflowError
+	if !errors.As(err, &we) || we.Failure.Step != "ship" || len(we.Compensations) != 0 {
+		t.Fatalf("err = %v, want a failure at ship with every compensation completed", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if want := []string{"POST /charges", "POST /shipments", "DELETE /charges/c-3"}; !slices.Equal(seen, want) {
+		t.Errorf("requests = %v, want %v", seen, want)
 	}
 }

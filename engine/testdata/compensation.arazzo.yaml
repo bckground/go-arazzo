@@ -1,0 +1,218 @@
+arazzo: 1.1.0-bckground.1
+info:
+  title: Compensations
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+workflows:
+  # Compensation workflows.
+  - workflowId: undoA
+    steps:
+      - {stepId: u, operationId: updatePet}
+  - workflowId: undoB
+    steps:
+      - {stepId: u, operationId: updatePet}
+  - workflowId: undoWhole
+    steps:
+      - {stepId: u, operationId: updatePet}
+  - workflowId: undoRetry
+    steps:
+      - stepId: u
+        operationId: updatePet
+        successCriteria:
+          - condition: $statusCode == 200
+        onFailure:
+          - {name: again, type: retry, retryLimit: 1}
+  - workflowId: undoStrict
+    inputs:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
+    steps:
+      - {stepId: u, operationId: updatePet}
+  # Its own compensations never apply when it runs as a compensation.
+  - workflowId: undoTwo
+    steps:
+      - stepId: u1
+        operationId: updatePet
+        compensation: {workflowId: undoA}
+      - {stepId: u2, operationId: updatePet}
+    compensation: {workflowId: undoB}
+
+  - workflowId: linear
+    steps:
+      - stepId: a
+        operationId: addPet
+        compensation: {workflowId: undoA}
+      - stepId: b
+        operationId: addPet
+        compensation: {workflowId: undoB}
+      - {stepId: c, operationId: placeOrder}
+  - workflowId: linearContinue
+    onCompensationFailure: continue
+    steps:
+      - stepId: a
+        operationId: addPet
+        compensation: {workflowId: undoA}
+      - stepId: b
+        operationId: addPet
+        compensation: {workflowId: undoB}
+      - {stepId: c, operationId: placeOrder}
+  - workflowId: continueRetry
+    onCompensationFailure: continue
+    steps:
+      - stepId: a
+        operationId: addPet
+        compensation: {workflowId: undoRetry}
+      - stepId: b
+        operationId: addPet
+        compensation: {workflowId: undoB}
+      - {stepId: c, operationId: placeOrder}
+  # Step a succeeds twice.
+  - workflowId: twice
+    steps:
+      - stepId: a
+        operationId: addPet
+        compensation: {workflowId: undoA}
+      - stepId: b
+        operationId: placeOrder
+        successCriteria:
+          - condition: $statusCode == 200
+        onFailure:
+          - name: back
+            type: goto
+            stepId: a
+            criteria:
+              - condition: $statusCode == 503
+  - workflowId: outerRetry
+    steps:
+      - stepId: call
+        workflowId: linear
+        onFailure:
+          - {name: again, type: retry, retryLimit: 1}
+  - workflowId: outerStop
+    steps:
+      - stepId: first
+        operationId: addPet
+        compensation: {workflowId: undoA}
+      - stepId: call
+        workflowId: linear
+        onFailure:
+          - {name: again, type: retry, retryLimit: 1}
+  - workflowId: outerContinue
+    steps:
+      - stepId: first
+        operationId: addPet
+        compensation: {workflowId: undoA}
+      - stepId: call
+        workflowId: linearContinue
+        onFailure:
+          - {name: again, type: retry, retryLimit: 1}
+  - workflowId: outerTwo
+    steps:
+      - stepId: first
+        operationId: addPet
+        compensation: {workflowId: undoA}
+      - stepId: second
+        operationId: addPet
+        compensation: {workflowId: undoB}
+      - {stepId: call, workflowId: linearContinue}
+
+  # A completed workflow offers its own compensation, not its steps'.
+  - workflowId: whole
+    steps:
+      - stepId: a
+        operationId: addPet
+        compensation: {workflowId: undoA}
+    compensation: {workflowId: undoWhole}
+  - workflowId: callerOfWhole
+    steps:
+      - {stepId: call, workflowId: whole}
+      - {stepId: z, operationId: placeOrder}
+  - workflowId: callerOverrides
+    steps:
+      - stepId: call
+        workflowId: whole
+        compensation: {workflowId: undoB}
+      - {stepId: z, operationId: placeOrder}
+  # The workflow completes, the step that ran it fails: nothing is noted.
+  - workflowId: callerRejects
+    steps:
+      - stepId: call
+        workflowId: whole
+        successCriteria:
+          - condition: $outputs.nothing == 'x'
+  - workflowId: stepsOnly
+    steps:
+      - stepId: a
+        operationId: addPet
+        compensation: {workflowId: undoA}
+  - workflowId: callerOfStepsOnly
+    steps:
+      - {stepId: call, workflowId: stepsOnly}
+      - {stepId: z, operationId: placeOrder}
+
+  - workflowId: partWay
+    steps:
+      - stepId: a
+        operationId: addPet
+        compensation: {workflowId: undoTwo}
+      - {stepId: z, operationId: placeOrder}
+  - workflowId: badInputs
+    steps:
+      - stepId: a
+        operationId: addPet
+        compensation: {workflowId: undoStrict}
+      - {stepId: z, operationId: placeOrder}
+
+  # goto workflowId keeps the list.
+  - workflowId: handOver
+    steps:
+      - stepId: a
+        operationId: addPet
+        compensation: {workflowId: undoA}
+        onSuccess:
+          - {name: on, type: goto, workflowId: handedTo}
+  - workflowId: handedTo
+    steps:
+      - {stepId: z, operationId: placeOrder}
+  - workflowId: handOverWhole
+    steps:
+      - stepId: a
+        operationId: addPet
+        compensation: {workflowId: undoA}
+        onSuccess:
+          - {name: on, type: goto, workflowId: handedToWhole}
+    compensation: {workflowId: undoB}
+  - workflowId: handedToWhole
+    steps:
+      - {stepId: y, operationId: addPet}
+    compensation: {workflowId: undoWhole}
+  - workflowId: callerOfChain
+    steps:
+      - {stepId: call, workflowId: handOverWhole}
+      - {stepId: z, operationId: placeOrder}
+
+  # A retry that runs a workflow first notes that workflow's own compensation.
+  - workflowId: retryRuns
+    steps:
+      - stepId: a
+        operationId: addPet
+        successCriteria:
+          - condition: $statusCode == 200
+        onFailure:
+          - {name: fix, type: retry, workflowId: whole, retryLimit: 1}
+      - {stepId: z, operationId: placeOrder}
+  # A dependency is never compensated.
+  - workflowId: dependent
+    dependsOn: [whole]
+    steps:
+      - {stepId: z, operationId: placeOrder}
+  # A dependency that fails part-way compensates its own steps.
+  - workflowId: dependsOnLinear
+    dependsOn: [linear]
+    steps:
+      - {stepId: z, operationId: placeOrder}

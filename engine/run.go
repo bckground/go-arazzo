@@ -22,7 +22,8 @@ type done struct {
 }
 
 // Run executes the workflow and returns its outputs. A workflow failure is a
-// *WorkflowError. If ctx is done, Run returns ctx.Err(). Run waits for
+// *WorkflowError. Its Compensations lists the compensations that failed or did
+// not run. If ctx is done, Run returns ctx.Err(). Run waits for
 // in-flight client calls to return, so a client that ignores its context
 // delays Run's return.
 func (e *Executable) Run(ctx context.Context, inputs map[string]any) (map[string]any, error) {
@@ -50,7 +51,7 @@ func (e *Executable) Run(ctx context.Context, inputs map[string]any) (map[string
 	for {
 		if out, ok := m.Outcome(); ok {
 			if out.Failure != nil {
-				return nil, &WorkflowError{Failure: *out.Failure}
+				return nil, &WorkflowError{Failure: *out.Failure, Compensations: out.Compensations}
 			}
 			return out.Outputs, nil
 		}
