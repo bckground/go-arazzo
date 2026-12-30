@@ -4,6 +4,19 @@ Arazzo cannot undo a step once a later one fails. go-arazzo reads a fork of Araz
 names a _compensation_, a workflow that undoes it. When a workflow fails, the engine runs the compensations of its
 steps that succeeded, newest first.
 
+```mermaid
+flowchart LR
+    subgraph steps ["placeOrder"]
+        direction LR
+        hold["holdStock ✓"] --> charge["charge ✓"] --> confirm["confirm ✗"]
+    end
+    subgraph list ["its compensations, newest first"]
+        direction LR
+        refund["refund"] --> release["releaseStock"]
+    end
+    confirm -. "placeOrder fails" .-> refund
+```
+
 ## The fork marker
 
 A document that uses this extension says so in its `arazzo` field:
@@ -171,6 +184,18 @@ outcome: failure at checkout/notify (criteria)
 
 ## How compensations run
 
+```mermaid
+flowchart TD
+    step["A step succeeds"] --> note["Its compensation is noted on its workflow's list"]
+    note --> ends{"How does the workflow end?"}
+    ends -- "it fails" --> run["The list runs, newest first"]
+    run --> fail["The failure proceeds, as in Arazzo"]
+    ends -- "it completes" --> drop["The list is dropped"]
+    drop --> ran{"Did a step run this workflow?"}
+    ran -- "no" --> none["Nothing is noted"]
+    ran -- "yes" --> offer["That step notes one compensation:<br/>its own, else the workflow's own"]
+```
+
 ### A step succeeds
 
 Its compensation is _noted_: appended to the list of the workflow the step belongs to.
@@ -202,6 +227,24 @@ on its own workflow's list:
 
 A workflow's last step may be a point of no return: once an order is confirmed, releasing the stock and refunding the
 charge is wrong, and cancelling the order is right. So a completed workflow is never undone step by step.
+
+In the [example](#example), `checkout` runs `placeOrder`, then fails:
+
+```mermaid
+sequenceDiagram
+    participant checkout
+    participant placeOrder
+    participant cancelOrder
+    checkout->>placeOrder: step order runs it
+    Note over placeOrder: holdStock and charge succeed, each noted here
+    Note over placeOrder: confirm succeeds
+    placeOrder-->>checkout: completes, its list is dropped
+    Note over checkout: cancelOrder is noted (orderId o-9)
+    Note over checkout: notify fails
+    checkout->>cancelOrder: runs as the compensation
+    cancelOrder-->>checkout: completes
+    Note over checkout: checkout fails
+```
 
 A workflow that completes without a compensation, on it or on the step that ran it, is not undone.
 
