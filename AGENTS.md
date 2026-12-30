@@ -36,6 +36,9 @@ internal/replay test-only simulator of a replay-based durable engine (history, c
 - Frames (`machine_frame.go`) model workflow nesting: sub-workflow steps, `dependsOn` runs, retry detours, tail calls.
 - `receive` steps are promises (`machine_async.go`): started, settled on delivery, joined later. They are the only
   reason more than one effect can be pending. `prepare` is the one gate every step start passes through.
+- A fork document (`arazzo: <base>-bckground.1`) may declare compensations. The library does not know fork fields:
+  `compile_fork.go` reads them from the YAML nodes it keeps. Each frame keeps the compensations its steps noted; a
+  failing frame stays on the stack while `compensate` (`machine_compensation.go`) runs them, newest first.
 - Names from imported documents are path-qualified: workflow `billing/charge`, client key `billing/ledger`.
 
 The design spec is `.local/specs/2026-12-09-arazzo-engine-design.md` (git-ignored, so absent from a fresh clone). Its
@@ -62,6 +65,11 @@ rulings there.
   on, so they run once, in `NewDocument`, on a private copy. Code that calls either belongs there.
 - **Dependencies** are `speakeasy-api/openapi`, `speakeasy-api/jsonpath`, `santhosh-tekuri/jsonschema/v6`. Tests use
   the standard library. Generated options use `-cmp=false` to keep `go-cmp` out.
+- **Fork fields are listed by hand** (`workflowForkFields`, `stepForkFields` in `compile_fork.go`). A fork document
+  rejects any other field the library does not know on a workflow or step. A new fork field, or a change to what an
+  existing one means, raises the fork number.
+- **Nothing is noted in a compensation run**, and a failed compensation fails the run: from then on no enclosing
+  workflow's failure actions are consulted. A compensation's own failure actions still apply.
 
 ## Testing
 
@@ -76,6 +84,8 @@ rulings there.
   `TestCompileNodeBudget` measures the process's allocations and must not run in parallel.
 - A test that waits on a timer runs inside `synctest.Test` and asserts exact elapsed time. HTTP servers come from
   `httptest.NewTestServer`, whose in-memory network works there.
+- `TestLibraryKeepsForkFields` pins the library behaviour fork documents rely on; a library upgrade that fails it
+  needs a decision, not a test edit.
 
 ## Conventions
 
