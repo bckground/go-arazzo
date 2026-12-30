@@ -36,6 +36,15 @@ type scenario struct {
 	compensations []string                   // Outcome.Compensations, as rendered by compensations
 }
 
+// targetPair are two compensation workflows, for splicing after a workflows list.
+const targetPair = `  - workflowId: undoA
+    steps:
+      - {stepId: u, operationId: updatePet}
+  - workflowId: undoB
+    steps:
+      - {stepId: u, operationId: updatePet}
+`
+
 // effectFreeLoop fails its step without a call, then retries it with goto.
 const effectFreeLoop = `
       - stepId: a
@@ -1095,6 +1104,193 @@ workflows:
 		trace:         []string{"w/first#1", "w/second#1", "w/z#1"},
 		fails:         engine.FailureCall,
 		compensations: []string{"w/second>spin loop", "w/first>undoFirst not run"},
+	},
+	{
+		name: "compensation: detour workflow fails with noted compensations", workflow: "w", src: headFork + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: addPet
+        compensation: {workflowId: undoA}
+      - stepId: b
+        operationId: placeOrder
+        successCriteria:
+          - condition: $statusCode == 200
+        onFailure:
+          - {name: fix, type: retry, workflowId: fixer, retryLimit: 1}
+  - workflowId: fixer
+    steps:
+      - stepId: f1
+        operationId: addPet
+        compensation: {workflowId: undoB}
+      - {stepId: f2, operationId: placeOrder}
+` + targetPair,
+		results: []engine.Result{good, jsonResult(500, `{}`), good, down, good, good},
+		trace:   []string{"w/a#1", "w/b#1", "fixer/f1#1", "fixer/f2#1", "undoB/u#1", "undoA/u#1"},
+		fails:   engine.FailureDetour,
+	},
+	{
+		name:     "compensation: join failure at the end with noted compensations",
+		workflow: "w",
+		src: headForkAsync + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: confirm
+        operationId: $sourceDescriptions.orders.confirmOrder
+        action: receive
+        successCriteria:
+          - condition: $message.payload#/status == 'ok'
+      - stepId: ping
+        operationId: $sourceDescriptions.petstore.loginUser
+        compensation: {workflowId: undo}
+  - workflowId: undo
+    steps:
+      - {stepId: u, operationId: $sourceDescriptions.petstore.updatePet}
+`,
+		replies: map[string][]engine.Result{
+			"w/confirm#1": {message(`{"status": "bad"}`)},
+			"w/ping#1":    {good},
+			"undo/u#1":    {good},
+		},
+		trace: []string{"w/confirm#1", "w/ping#1", "undo/u#1"},
+		fails: engine.FailureCriteria,
+	},
+	{
+		name:     "compensation: after goto workflowId the failed workflow decides (continue)",
+		workflow: "from",
+		src: headFork + `workflows:
+  - workflowId: from
+    steps:
+      - stepId: a
+        operationId: addPet
+        compensation: {workflowId: undoA}
+      - stepId: b
+        operationId: addPet
+        compensation: {workflowId: undoB}
+        onSuccess:
+          - {name: on, type: goto, workflowId: to}
+  - workflowId: to
+    onCompensationFailure: continue
+    steps:
+      - {stepId: z, operationId: placeOrder}
+` + targetPair,
+		results:       []engine.Result{good, good, down, down, good},
+		trace:         []string{"from/a#1", "from/b#1", "to/z#1", "undoB/u#1", "undoA/u#1"},
+		fails:         engine.FailureCall,
+		compensations: []string{"from/b>undoB call"},
+	},
+	{
+		name:     "compensation: after goto workflowId the failed workflow decides (stop)",
+		workflow: "from",
+		src: headFork + `workflows:
+  - workflowId: from
+    onCompensationFailure: continue
+    steps:
+      - stepId: a
+        operationId: addPet
+        compensation: {workflowId: undoA}
+      - stepId: b
+        operationId: addPet
+        compensation: {workflowId: undoB}
+        onSuccess:
+          - {name: on, type: goto, workflowId: to}
+  - workflowId: to
+    steps:
+      - {stepId: z, operationId: placeOrder}
+` + targetPair,
+		results:       []engine.Result{good, good, down, down},
+		trace:         []string{"from/a#1", "from/b#1", "to/z#1", "undoB/u#1"},
+		fails:         engine.FailureCall,
+		compensations: []string{"from/b>undoB call", "from/a>undoA not run"},
+	},
+	{
+		name: "compensation: nothing noted at depth, inner fails", workflow: "w", src: headFork + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: addPet
+        compensation: {workflowId: deep}
+      - {stepId: z, operationId: placeOrder}
+  - workflowId: deep
+    steps:
+      - {stepId: call, workflowId: inner}
+      - {stepId: last, operationId: placeOrder}
+  - workflowId: inner
+    steps:
+      - stepId: i
+        operationId: addPet
+        compensation: {workflowId: undoA}
+      - {stepId: j, operationId: placeOrder}
+    compensation: {workflowId: undoB}
+` + targetPair,
+		results:       []engine.Result{good, down, good, down},
+		trace:         []string{"w/a#1", "w/z#1", "inner/i#1", "inner/j#1"},
+		fails:         engine.FailureCall,
+		compensations: []string{"w/a>deep subworkflow"},
+	},
+	{
+		name: "compensation: nothing noted at depth, inner completes", workflow: "w", src: headFork + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: addPet
+        compensation: {workflowId: deep}
+      - {stepId: z, operationId: placeOrder}
+  - workflowId: deep
+    steps:
+      - {stepId: call, workflowId: inner}
+      - {stepId: last, operationId: placeOrder}
+  - workflowId: inner
+    steps:
+      - stepId: i
+        operationId: addPet
+        compensation: {workflowId: undoA}
+      - {stepId: j, operationId: placeOrder}
+    compensation: {workflowId: undoB}
+` + targetPair,
+		results:       []engine.Result{good, down, good, good, down},
+		trace:         []string{"w/a#1", "w/z#1", "inner/i#1", "inner/j#1", "deep/last#1"},
+		fails:         engine.FailureCall,
+		compensations: []string{"w/a>deep call"},
+	},
+	{
+		name: "compensation: compensation target with a dependency", workflow: "w", src: headFork + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: a
+        operationId: addPet
+        compensation: {workflowId: undoDep}
+      - {stepId: z, operationId: placeOrder}
+  - workflowId: undoDep
+    dependsOn: [prep]
+    steps:
+      - {stepId: u, operationId: updatePet}
+  - workflowId: prep
+    steps:
+      - stepId: p
+        operationId: addPet
+        compensation: {workflowId: undoA}
+` + targetPair,
+		results:       []engine.Result{good, down, good, down},
+		trace:         []string{"w/a#1", "w/z#1", "prep/p#1", "undoDep/u#1"},
+		fails:         engine.FailureCall,
+		compensations: []string{"w/a>undoDep call"},
+	},
+	{
+		name: "compensation: plain root imports a fork document", workflow: "w", src: `arazzo: 1.1.0
+info: {title: t, version: "1"}
+sourceDescriptions:
+  - {name: petstore, url: ./petstore.openapi.yaml, type: openapi}
+  - {name: forked, url: ./forked.arazzo.yaml, type: arazzo}
+workflows:
+  - workflowId: w
+    nonsense: 1
+    steps:
+      - {stepId: call, workflowId: $sourceDescriptions.forked.pay}
+`,
+		results: []engine.Result{good, down, good},
+		trace:   []string{"forked/pay/a#1", "forked/pay/z#1", "forked/undo/u#1"},
+		fails:   engine.FailureSubworkflow,
 	},
 }
 

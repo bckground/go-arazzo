@@ -1,0 +1,18 @@
+arazzo: 1.1.0-bckground.1
+info:
+  title: Forked
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: pay
+    steps:
+      - stepId: a
+        operationId: addPet
+        compensation: {workflowId: undo}
+      - {stepId: z, operationId: placeOrder}
+  - workflowId: undo
+    steps:
+      - {stepId: u, operationId: updatePet}
