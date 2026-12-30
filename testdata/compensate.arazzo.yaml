@@ -1,0 +1,36 @@
+arazzo: 1.1.0-bckground.1
+info:
+  title: Compensation
+  version: "1"
+sourceDescriptions:
+  - name: shop
+    url: ./compensate.openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: placeOrder
+    steps:
+      - stepId: charge
+        operationId: charge
+        successCriteria:
+          - condition: $statusCode == 201
+        compensation:
+          workflowId: refund
+          parameters:
+            - {name: chargeId, value: $response.body#/id}
+      - stepId: ship
+        operationId: ship
+        successCriteria:
+          - condition: $statusCode == 201
+  - workflowId: refund
+    inputs:
+      type: object
+      required: [chargeId]
+      properties:
+        chargeId: {type: string}
+    steps:
+      - stepId: refund
+        operationId: refund
+        parameters:
+          - {name: id, in: path, value: $inputs.chargeId}
+        successCriteria:
+          - condition: $statusCode == 204
