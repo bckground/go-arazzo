@@ -85,9 +85,16 @@ func (e *InputError) Error() string {
 }
 
 // WorkflowError reports a failed workflow.
-type WorkflowError struct{ Failure Failure }
+type WorkflowError struct {
+	Failure       Failure
+	Compensations []Compensation // as in Outcome
+}
 
 func (e *WorkflowError) Error() string {
 	f := e.Failure
-	return fmt.Sprintf("workflow %q step %q failed (%s): %s", f.Workflow, f.Step, f.Kind, f.Message)
+	msg := fmt.Sprintf("workflow %q step %q failed (%s): %s", f.Workflow, f.Step, f.Kind, f.Message)
+	if n := len(e.Compensations); n > 0 {
+		msg += fmt.Sprintf("; %d compensation(s) not completed", n)
+	}
+	return msg
 }

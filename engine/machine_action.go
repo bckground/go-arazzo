@@ -16,6 +16,7 @@ type stepResult struct {
 	fail    *stepFailure
 	sc      *expr.Scope
 	headers map[string][]string // response headers; nil without a response
+	offer   *Compensation       // workflow steps: the completed workflow's own compensation
 }
 
 // settle applies a result to the top frame's active step: criteria, outputs, then actions.
@@ -28,6 +29,7 @@ func (m *Machine) settle(r stepResult) {
 	}
 	if r.fail == nil {
 		f.Outputs[s.id] = stepOutputs(s, r.sc)
+		m.note(f, s, r.sc, r.offer)
 	}
 	switch {
 	case f.stepDetour():
@@ -93,7 +95,11 @@ func successAction(s *step, sc *expr.Scope) *action {
 }
 
 func (m *Machine) onFailure(f *frame, s *step, r stepResult) {
-	switch taken := failureAction(s, f.Retries, r.sc); {
+	taken := failureAction(s, f.Retries, r.sc)
+	if m.doomed() {
+		taken = nil
+	}
+	switch {
 	case taken == nil || taken.kind == actionEnd:
 		m.fail(Failure{Workflow: f.Workflow, Step: s.id, Kind: r.fail.Kind, Message: r.fail.Message})
 	case taken.kind == actionGoto:
