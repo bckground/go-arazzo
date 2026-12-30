@@ -122,8 +122,11 @@ func (m *Machine) advance() {
 	for n := 0; m.st.Outcome == nil && !m.blocked(); n++ {
 		f, fl := m.top()
 		if n == maxTransitions {
-			m.abort(f, fl)
-			return
+			if !m.abort(f, fl) {
+				return
+			}
+			n = 0
+			continue
 		}
 		seq := m.st.NextSeq
 		switch {
@@ -182,8 +185,11 @@ func (m *Machine) advance() {
 	}
 }
 
-// abort fails the whole run, consulting no failure actions.
-func (m *Machine) abort(f *frame, fl *flow) {
+// abort ends a loop that emits no effect, consulting no failure actions.
+// Outside a compensation run the whole run fails, and every noted compensation
+// is reported as not run. In one, that compensation fails and no further
+// compensation runs; abort then reports true: the run goes on failing.
+func (m *Machine) abort(f *frame, fl *flow) bool {
 	failure := Failure{
 		Workflow: f.Workflow, Kind: FailureLoop,
 		Message: fmt.Sprintf("%d transitions without an effect", maxTransitions),
@@ -191,8 +197,23 @@ func (m *Machine) abort(f *frame, fl *flow) {
 	if i := f.active(); f.Deps == len(fl.deps) && i < len(fl.steps) {
 		failure.Step = fl.steps[i].id
 	}
-	m.st.Frames, m.st.Pending = nil, nil
-	m.st.Outcome = &Outcome{Failure: &failure}
+	k := slices.IndexFunc(m.st.Frames, func(fr frame) bool { return fr.Return == returnCompensation })
+	if k < 0 {
+		for i := len(m.st.Frames) - 1; i >= 0; i-- {
+			m.skip(&m.st.Frames[i])
+		}
+		m.st.Outcome = &Outcome{Failure: &failure, Compensations: m.st.Compensations}
+		m.st.Frames, m.st.Pending, m.st.Compensations, m.st.Stopped = nil, nil, nil, false
+		return false
+	}
+	for i := len(m.st.Frames) - 1; i >= k; i-- {
+		m.cancel(&m.st.Frames[i])
+	}
+	m.st.Frames = m.st.Frames[:k]
+	p, _ := m.top()
+	m.compensationFailed(p, failure)
+	m.st.Stopped = true
+	return true
 }
 
 // begin starts an attempt of step s: emits its call, or enters its workflow.

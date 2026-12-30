@@ -1038,6 +1038,64 @@ workflows:
 		fails:     engine.FailureCall,
 		cancelled: map[string][]string{"[1 1]": {"w/confirm#1"}},
 	},
+	{
+		name: "compensation: the loop guard reports the list as not run", workflow: "w", src: headFork + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: first
+        operationId: loginUser
+        compensation: {workflowId: undoFirst}` + effectFreeLoop + `  - workflowId: undoFirst
+    steps:
+      - {stepId: u, operationId: updatePet}
+`,
+		results:       []engine.Result{good},
+		trace:         []string{"w/first#1"},
+		fails:         engine.FailureLoop,
+		compensations: []string{"w/first>undoFirst not run"},
+	},
+	{
+		name: "compensation: the loop guard in a compensation run", workflow: "w", src: headFork + `workflows:
+  - workflowId: w
+    steps:
+      - stepId: first
+        operationId: loginUser
+        compensation: {workflowId: undoFirst}
+      - stepId: second
+        operationId: loginUser
+        compensation: {workflowId: spin}
+      - {stepId: z, operationId: placeOrder}
+  - workflowId: undoFirst
+    steps:
+      - {stepId: u, operationId: updatePet}
+  - workflowId: spin
+    steps:` + effectFreeLoop,
+		results:       []engine.Result{good, good, down},
+		trace:         []string{"w/first#1", "w/second#1", "w/z#1"},
+		fails:         engine.FailureCall,
+		compensations: []string{"w/second>spin loop", "w/first>undoFirst not run"},
+	},
+	{
+		name: "compensation: the loop guard stops a workflow that continues", workflow: "w", src: headFork + `workflows:
+  - workflowId: w
+    onCompensationFailure: continue
+    steps:
+      - stepId: first
+        operationId: loginUser
+        compensation: {workflowId: undoFirst}
+      - stepId: second
+        operationId: loginUser
+        compensation: {workflowId: spin}
+      - {stepId: z, operationId: placeOrder}
+  - workflowId: undoFirst
+    steps:
+      - {stepId: u, operationId: updatePet}
+  - workflowId: spin
+    steps:` + effectFreeLoop,
+		results:       []engine.Result{good, good, down},
+		trace:         []string{"w/first#1", "w/second#1", "w/z#1"},
+		fails:         engine.FailureCall,
+		compensations: []string{"w/second>spin loop", "w/first>undoFirst not run"},
+	},
 }
 
 func TestReplay(t *testing.T) {

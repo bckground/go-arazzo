@@ -105,7 +105,7 @@ func TestRestoreRejectsMismatch(t *testing.T) {
 	if err := json.Unmarshal(b, &fields); err != nil {
 		t.Fatal(err)
 	}
-	fields["version"] = 2
+	fields["version"] = 1
 	otherVersion, err := json.Marshal(fields)
 	if err != nil {
 		t.Fatal(err)
@@ -569,5 +569,84 @@ workflows:
 				t.Fatalf("Restore = %v, want ErrSnapshotInvalid mentioning %q", err, tt.want)
 			}
 		})
+	}
+}
+
+// TestRestoreRejectsInvalidCompensationState edits a snapshot taken while a
+// compensation runs.
+func TestRestoreRejectsInvalidCompensationState(t *testing.T) {
+	t.Parallel()
+	w := compile(t, loadDoc(t, "compensation.arazzo.yaml"), "linear")
+	m := start(t, w, nil)
+	for seq, r := range []engine.Result{jsonResult(200, `{}`), jsonResult(200, `{}`), {Err: "down"}} {
+		if err := m.Deliver(seq+1, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, want := trace(m.Pending()), []string{"undoB/u#1"}; !slices.Equal(got, want) {
+		t.Fatalf("pending = %v, want %v", got, want)
+	}
+	valid := snapshot(t, m)
+	restore(t, w, valid)
+
+	type state = map[string]any
+	frame := func(s state, i int) state { return s["frames"].([]any)[i].(state) }
+	tests := []struct {
+		name string
+		edit func(state)
+		want string // substring of the error
+	}{
+		{"unknown target", func(s state) {
+			frame(s, 0)["compensations"].([]any)[0].(state)["target"] = "nope"
+		}, "compensation target"},
+		{
+			"compensation of a workflow that is not failing",
+			func(s state) { delete(frame(s, 0), "failing") },
+			"not failing",
+		},
+		{"compensation without one noted", func(s state) { delete(frame(s, 0), "compensations") }, "none noted"},
+		{"noted in a compensation run", func(s state) {
+			frame(s, 1)["compensations"] = frame(s, 0)["compensations"]
+		}, "in a compensation run"},
+		{"failing workflow on top", func(s state) { s["frames"] = s["frames"].([]any)[:1] }, "runs no compensation"},
+		{"stopped without a failed compensation", func(s state) { s["stopped"] = true }, "stopped"},
+		{"failing workflow with in-flight steps", func(s state) {
+			frame(s, 0)["inFlight"] = []any{state{"step": 2, "seq": 3}}
+			s["pending"] = append(s["pending"].([]any), state{"call": state{"seq": 3}})
+		}, "has in-flight steps"},
+		{"compensations pending after the outcome", func(s state) {
+			s["frames"], s["pending"] = []any{}, []any{}
+			s["outcome"] = state{"failure": state{"workflow": "linear", "kind": "call"}}
+			s["compensations"] = []any{state{"target": "undoA"}}
+		}, "pending after the outcome"},
+		{"compensations reported after a success", func(s state) {
+			s["frames"], s["pending"] = []any{}, []any{}
+			s["outcome"] = state{"outputs": state{}, "compensations": []any{state{"target": "undoA"}}}
+		}, "without a failure"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var s state
+			if err := json.Unmarshal(valid, &s); err != nil {
+				t.Fatal(err)
+			}
+			tt.edit(s)
+			b, err := json.Marshal(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = w.Restore(b)
+			if !errors.Is(err, engine.ErrSnapshotInvalid) || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Restore = %v, want ErrSnapshotInvalid mentioning %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestSnapshotFormatVersion(t *testing.T) {
+	t.Parallel()
+	w := compile(t, loadDoc(t, "compensation.arazzo.yaml"), "linear")
+	if got := snapshotField(t, snapshot(t, start(t, w, nil)), "version"); got != "2" {
+		t.Errorf("snapshot format version = %s, want 2", got)
 	}
 }
