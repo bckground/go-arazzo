@@ -27,29 +27,33 @@ type flow struct {
 	outputs []output
 	sources map[string]map[string]any // $sourceDescriptions.<name>.<field>
 	self    string
+
+	compensation     *compensation // of the workflow once completed; nil: none
+	keepCompensating bool          // onCompensationFailure: continue
 }
 
 // step is one compiled step: an operation step, or a workflow step when workflow is set.
 type step struct {
-	id          string
-	doc         int       // position in the document
-	deps        []stepDep // dependsOn, in list order
-	refs        []int     // steps whose outputs its own definition reads, in document order
-	joins       []int     // steps whose outputs it reads, inherited parameters and actions included, in document order
-	workflow    string    // workflow steps: the target workflow, qualified
-	inputs      []param   // workflow steps: input name and value
-	onSuccess   []action
-	onFailure   []action
-	source      string   // qualified
-	kind        CallKind // operation steps
-	op          Operation
-	params      []param
-	body        *body
-	timeout     time.Duration
-	correlation expr.Value // receive steps; nil: none
-	security    []SecurityRequirement
-	criteria    []criterion
-	outputs     []output
+	id           string
+	doc          int       // position in the document
+	deps         []stepDep // dependsOn, in list order
+	refs         []int     // steps whose outputs its own definition reads, in document order
+	joins        []int     // steps whose outputs it reads, inherited parameters and actions included, in document order
+	workflow     string    // workflow steps: the target workflow, qualified
+	inputs       []param   // workflow steps: input name and value
+	onSuccess    []action
+	onFailure    []action
+	source       string   // qualified
+	kind         CallKind // operation steps
+	op           Operation
+	params       []param
+	body         *body
+	timeout      time.Duration
+	correlation  expr.Value // receive steps; nil: none
+	security     []SecurityRequirement
+	compensation *compensation // of the step once succeeded; nil: none
+	criteria     []criterion
+	outputs      []output
 }
 
 // stepDep is a dependsOn entry: a step of this workflow, or of workflow when set.
@@ -63,6 +67,12 @@ type stepDep struct {
 type param struct {
 	name, in string
 	value    expr.Value
+}
+
+// compensation is a compiled Compensation Object.
+type compensation struct {
+	workflow string  // the workflow to run, qualified
+	inputs   []param // its inputs
 }
 
 type body struct {

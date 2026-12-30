@@ -1,0 +1,12 @@
+arazzo: 1.1.0-bckground.2
+info:
+  title: A newer fork
+  version: "1"
+sourceDescriptions:
+  - name: petstore
+    url: ./petstore.openapi.yaml
+    type: openapi
+workflows:
+  - workflowId: w
+    steps:
+      - {stepId: a, operationId: loginUser}

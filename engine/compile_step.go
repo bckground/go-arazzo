@@ -59,6 +59,9 @@ func (c *compiler) workflow(w *arazzo.Workflow) *flow {
 		}
 	}
 	fl.outputs = c.outputs(l, w.Outputs)
+	if own := c.forkFields(l, w.GetRootNode(), w.GetCore().GetUnknownProperties(), workflowForkFields); c.fork {
+		c.workflowFork(l, own, fl)
+	}
 	c.order(l, fl, slices.ContainsFunc(w.Steps, func(s *arazzo.Step) bool { return s != nil && len(s.DependsOn) > 0 }))
 	return fl
 }
@@ -120,6 +123,11 @@ func (c *compiler) step(
 		}
 	}
 	st.outputs = c.outputs(l, s.Outputs)
+	if own := c.forkFields(l, s.GetRootNode(), s.GetCore().GetUnknownProperties(), stepForkFields); c.fork {
+		if n := own["compensation"]; n != nil {
+			st.compensation = c.compensation(l, n)
+		}
+	}
 	success := c.successActions(l, "onSuccess", s.OnSuccess, index)
 	failure := c.failureActions(l, "onFailure", s.OnFailure, index)
 	st.refs = ownRefs(st, own, slices.Concat(success, failure), index)
