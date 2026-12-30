@@ -72,7 +72,8 @@ rulings there.
 - Shared helpers: `loadDoc`, `inlineDoc`, `compile`, `drive`, `trace` (`engine/helpers_test.go`) and
   `newScriptClient`, `jsonResult` (`engine/testclient_test.go`).
 - `e2e_test.go` wires real files, the compiler and `httpclient` against an `httptest.Server`.
-- Every `engine` test calls `t.Parallel()` first, so tests share no mutable state.
+- Every `engine` test calls `t.Parallel()` first, so tests share no mutable state. Exception:
+  `TestCompileNodeBudget` measures the process's allocations and must not run in parallel.
 - A test that waits on a timer runs inside `synctest.Test` and asserts exact elapsed time. HTTP servers come from
   `httptest.NewTestServer`, whose in-memory network works there.
 
